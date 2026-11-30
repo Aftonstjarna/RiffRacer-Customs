@@ -347,7 +347,7 @@ class AttachmentEditor {
         panX_=x-(x-w*.5-panX_)*ratio-w*.5;
         panY_=y-(y-h*.5-panY_)*ratio-h*.5;
         projection_.cx=x+(projection_.cx-x)*ratio;projection_.cy=y+(projection_.cy-y)*ratio;projection_.scale*=ratio;
-        if(operation_=='g'){moveBase_=values_.at(key());startX_=mouseX_=x;startY_=mouseY_=y;}
+        if(operation_=='g'){auto found=values_.find(key());if(found==values_.end())return false;moveBase_=found->second;startX_=mouseX_=x;startY_=mouseY_=y;}
         if(cameraDrag_){cameraX_=x;cameraY_=y;if(cameraDrag_==3)orbitAnchor_=projection_.project(orbitPivot_);}
         gtk_range_set_value(GTK_RANGE(camera_[2]),next);gtk_widget_queue_draw(canvas_);return true;
     }
@@ -399,7 +399,8 @@ class AttachmentEditor {
     }
     void finish(bool cancel){
         if(!operation_)return;
-        if(!cancel&&values_.at(key())!=before_){remember(before_);undo_.back().group=beforeGroup_;}
+        auto found=values_.find(key());if(found==values_.end()){operation_=0;dragging_=false;return;}
+        if(!cancel&&found->second!=before_){remember(before_);undo_.back().group=beforeGroup_;}
         // Keep the operation active during rollback so it cannot record an edit.
         if(cancel){restoreNodes(beforeGroup_);unsaved_=wasUnsaved_;}
         operation_=0;dragging_=false;
@@ -407,7 +408,7 @@ class AttachmentEditor {
     }
     void begin(char op,bool drag=false){
         if(operation_)finish(false);
-        before_=values_.at(key());beforeGroup_=snapshot();moveBase_=before_;wasUnsaved_=unsaved_;operation_=op;axis_=-1;dragging_=drag;startX_=mouseX_;startY_=mouseY_;
+        auto found=values_.find(key());if(found==values_.end())return;before_=found->second;beforeGroup_=snapshot();moveBase_=before_;wasUnsaved_=unsaved_;operation_=op;axis_=-1;dragging_=drag;startX_=mouseX_;startY_=mouseY_;
         message("Move: G • Rotate: R • Scale: S • Axis: X/Y/Z • Shift: fine • Enter/click: apply • ~: cancel");
     }
     void motion(double x,double y,bool fine){
@@ -485,7 +486,8 @@ class AttachmentEditor {
     }
     void edit(){if(updating_||currentCar_.empty())return;
         std::array<double,9> value{};for(int i=0;i<9;i++)value[i]=gtk_spin_button_get_value(GTK_SPIN_BUTTON(fields_[i]));
-        if(!operation_&&!replaying_&&values_.at(key())!=value)remember(values_.at(key()));
+        auto found=values_.find(key());if(found==values_.end())return;
+        if(!operation_&&!replaying_&&found->second!=value)remember(found->second);
         auto previous=nodeValues(selected_);auto &writer=*mod_.cars.at(currentCar_);
         for(auto node:linkedNodes()){auto next=nodeValues(node);for(int i=0;i<3;i++)next[i]+=value[i]-previous[i];writer.set(node,adjustedMatrix(writer.originalModel().nodes.at(node).matrix,next));values_[currentCar_+"/"+std::to_string(node)]=next;}
         writer.set(selected_,adjustedMatrix(writer.originalModel().nodes.at(selected_).matrix,value));
@@ -664,14 +666,14 @@ public:
         gtk_widget_add_events(canvas_,GDK_BUTTON_PRESS_MASK|GDK_BUTTON_RELEASE_MASK|GDK_POINTER_MOTION_MASK|GDK_KEY_PRESS_MASK|GDK_FOCUS_CHANGE_MASK|GDK_SCROLL_MASK|GDK_SMOOTH_SCROLL_MASK);
         gtk_widget_set_tooltip_text(canvas_,"Click a marker to select and drag. Click the preview before using shortcuts.");
         g_signal_connect(canvas_,"button-press-event",G_CALLBACK(+[](GtkWidget*,GdkEventButton *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);bool handled=false;a.guard([&]{handled=a.press(e);});return handled;}),this);
-        g_signal_connect(canvas_,"button-release-event",G_CALLBACK(+[](GtkWidget*,GdkEventButton *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);if(e->button==a.cameraDrag_){a.cameraDrag_=0;return TRUE;}if(e->button==1&&a.dragging_){a.finish(false);return TRUE;}return FALSE;}),this);
+        g_signal_connect(canvas_,"button-release-event",G_CALLBACK(+[](GtkWidget*,GdkEventButton *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);if(e->button==a.cameraDrag_){a.cameraDrag_=0;return TRUE;}if(e->button==1&&a.dragging_){a.guard([&]{a.finish(false);});return TRUE;}return FALSE;}),this);
         g_signal_connect(canvas_,"motion-notify-event",G_CALLBACK(+[](GtkWidget*,GdkEventMotion *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);a.statusGuard([&]{a.motion(e->x,e->y,e->state&GDK_SHIFT_MASK);});return TRUE;}),this);
         g_signal_connect(dialog_,"key-press-event",G_CALLBACK(+[](GtkWidget*,GdkEventKey *e,gpointer p)->gboolean{
             if((e->state&GDK_CONTROL_MASK)&&!(e->state&GDK_MOD1_MASK)&&gdk_keyval_to_lower(e->keyval)==GDK_KEY_z){auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{if(e->state&GDK_SHIFT_MASK)a.resetAttachment();else a.undo();});return TRUE;}return FALSE;
         }),this);
         g_signal_connect(canvas_,"key-press-event",G_CALLBACK(+[](GtkWidget*,GdkEventKey *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);bool handled=false;a.guard([&]{handled=a.keyPress(e->keyval,e->state);});return handled;}),this);
         g_signal_connect(canvas_,"focus-out-event",G_CALLBACK(+[](GtkWidget*,GdkEventFocus*,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);a.cameraDrag_=0;a.guard([&]{a.finish(true);});return FALSE;}),this);
-        g_signal_connect(canvas_,"scroll-event",G_CALLBACK(+[](GtkWidget*,GdkEventScroll *e,gpointer p)->gboolean{return static_cast<AttachmentEditor*>(p)->scroll(e);}),this);
+        g_signal_connect(canvas_,"scroll-event",G_CALLBACK(+[](GtkWidget*,GdkEventScroll *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);bool handled=false;a.statusGuard([&]{handled=a.scroll(e);});return handled;}),this);
         auto *resetView=gtk_button_new_with_label("Reset view");gtk_box_pack_start(GTK_BOX(right),resetView,false,false,0);
         g_signal_connect(resetView,"clicked",G_CALLBACK(+[](GtkButton*,gpointer p){auto &a=*static_cast<AttachmentEditor*>(p);a.resetView();}),this);
         const char *cameraLabels[]={"Orbit","Elevation","Zoom"};
