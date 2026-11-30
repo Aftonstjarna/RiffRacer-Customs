@@ -578,6 +578,10 @@ class AttachmentEditor {
 public:
     bool restartRequested=false;int requestedAction=-1;std::string requestedPath;int windowWidth=1100,windowHeight=760;bool maximized=false;
     AttachmentEditor(const Archive &stock,const fs::path &path):stock_(stock),mod_(path,&stock){legacyOrigin_=!path.empty()&&std::none_of(mod_.files.begin(),mod_.files.end(),[](const auto&f){return lower(f.first)=="origin.txt";});labels_=displayNamesFrom([&](const std::string &name){return mod_.assetBytes(name,stock_);});applyCarNameAliases();loadNameLocalePolicy();appearance_=std::make_unique<ModAppearance>(mod_,stock_,labels_);colors_=appearance_->colors.get();unlocks_=std::make_unique<UnlockConfig>(mod_,stock_);refreshPreviewColors();}
+    void finishUpdate(){
+        unsaved_=false;
+        if(dialog_)gtk_dialog_response(GTK_DIALOG(dialog_),GTK_RESPONSE_CLOSE);
+    }
     bool confirmUpdate(){
         if(!unsaved_)return true;
         auto *question=gtk_message_dialog_new(GTK_WINDOW(dialog_),GTK_DIALOG_MODAL,GTK_MESSAGE_QUESTION,GTK_BUTTONS_YES_NO,"Installing the update closes Riff Racer Customs. Adjustments that have not been exported will be lost. Continue?");
@@ -597,7 +601,7 @@ public:
         gtk_box_pack_start(GTK_BOX(top),gtk_label_new("Paint"),false,false,0);gtk_box_pack_start(GTK_BOX(top),paint_,false,false,0);
         viewMode_=gtk_combo_box_text_new();for(auto *label:{"Painted + Livery","Car preview","Texture preview","Original","UV template"})gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(viewMode_),label);gtk_combo_box_set_active(GTK_COMBO_BOX(viewMode_),0);gtk_box_pack_start(GTK_BOX(top),viewMode_,false,false,0);g_signal_connect(viewMode_,"changed",G_CALLBACK(+[](GtkComboBox *c,gpointer p){auto &a=*static_cast<AttachmentEditor*>(p);a.view_=gtk_combo_box_get_active(c);gtk_widget_queue_draw(a.canvas_);}),this);
         auto *exportButton=gtk_button_new_with_label("Export mod");exportButton_=exportButton;gtk_box_pack_end(GTK_BOX(top),exportButton,false,false,0);buildExportMode(top);
-        updates_=std::make_unique<update::UpdatePanel>(CUSTOMS_VERSION,[this]{return confirmUpdate();},[]{std::exit(0);});
+        updates_=std::make_unique<update::UpdatePanel>(CUSTOMS_VERSION,[this]{return confirmUpdate();},[this]{finishUpdate();});
         updates_->buildButton(sources);
         paned_=gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);gtk_paned_set_wide_handle(GTK_PANED(paned_),true);gtk_widget_set_tooltip_text(paned_,"Resizes the preview pane.");gtk_box_pack_start(GTK_BOX(content),paned_,true,true,5);
         auto *scroll=gtk_scrolled_window_new(nullptr,nullptr);gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(scroll),false);gtk_widget_set_size_request(scroll,299,200);gtk_paned_pack1(GTK_PANED(paned_),scroll,false,false);
