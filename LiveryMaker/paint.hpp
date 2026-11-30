@@ -8,12 +8,13 @@ class PaintConfig {
     Bytes original_, current_, lua_;
     std::map<std::pair<std::string,size_t>,int> prices_;
     std::vector<PaintSelection> selections_;
-    uint32_t nodes_,strings_;
+    uint32_t nodes_; size_t strings_;
     size_t record(uint32_t index) const {require(index<nodes_,"Invalid paint record");return 20+size_t(index)*32;}
-    std::string name(uint32_t index) const {auto p=record(index);return text(current_,strings_+u32(current_,p),current_.size()-strings_-u32(current_,p));}
+    std::string name(uint32_t index) const {auto p=record(index);size_t offset=u32(current_,p);require(strings_<=current_.size() && offset<=current_.size()-strings_,"Invalid paint name offset");return text(current_,strings_+offset,current_.size()-strings_-offset);}
     uint32_t child(uint32_t parent,const std::string &key) const {
         size_t p=record(parent);require(u32(current_,p+20)==2,"Paint record is not a table");
         auto first=u32(current_,p+8),count=u32(current_,p+24);
+        require(first<=nodes_ && count<=nodes_-first,"Invalid paint children");
         for(uint32_t i=0;i<count;i++)if(name(first+i)==key)return first+i;
         return UINT32_MAX;
     }
@@ -21,17 +22,17 @@ class PaintConfig {
         uint32_t root=UINT32_MAX;
         for(unsigned i=0;i<u32(current_,16);i++)if(name(i)=="Paints")root=i;
         require(root!=UINT32_MAX,"Missing Paints table");auto car=child(root,selection.car);require(car!=UINT32_MAX,"Missing car paint table");
-        auto p=record(car);require(selection.packIndex<u32(current_,p+24),"Paint index out of range");return u32(current_,p+8)+selection.packIndex;
+        auto p=record(car);require(selection.packIndex<u32(current_,p+24),"Paint index out of range");auto first=u32(current_,p+8);require(first<nodes_ && selection.packIndex<nodes_-first,"Invalid paint index");return first+selection.packIndex;
     }
 public:
     static constexpr const char *resource="scripts/config/paint_pc.cfg";
-    explicit PaintConfig(Bytes cfg):original_(std::move(cfg)),current_(original_) {(void)Config(original_).json();nodes_=u32(current_,12);strings_=20+nodes_*32;}
+    explicit PaintConfig(Bytes cfg):original_(std::move(cfg)),current_(original_) {(void)Config(original_).json();nodes_=u32(current_,12);strings_=20+size_t(nodes_)*32;require(strings_<=current_.size(),"Invalid paint records");}
     PaintConfig(Bytes cfg,Bytes lua,std::vector<PaintSelection> selections):PaintConfig(std::move(cfg)){lua_=std::move(lua);selections_=std::move(selections);}
     void clearLivery(const PaintSelection &selection){auto offsets=values(selection,"livery",1);require(offsets.size()==1,"Missing native livery field");float value=0;uint32_t bits;std::memcpy(&bits,&value,4);set32(current_,offsets[0],bits);}
     explicit PaintConfig(const Archive &archive):original_(asset(archive,"scripts/config/paint_PC.cfg")),current_(original_) {
         lua_=asset(archive,"scripts/config/paint_PC.luac");
         selections_=paintSelections(archive,displayNames(archive));
-        (void)Config(original_).json();nodes_=u32(current_,12);strings_=20+nodes_*32;
+        (void)Config(original_).json();nodes_=u32(current_,12);strings_=20+size_t(nodes_)*32;require(strings_<=current_.size(),"Invalid paint records");
     }
     std::vector<size_t> values(const PaintSelection &selection,const std::string &key,unsigned count) const {
         auto field=child(pack(selection),key);if(field==UINT32_MAX)return {};
@@ -39,7 +40,8 @@ public:
         if(count==1) {require(u32(current_,p+20)==1,"Paint scalar is not numeric");offsets.push_back(p+8);}
         else {
             require(u32(current_,p+20)==2 && u32(current_,p+24)>=count,"Invalid paint color");
-            for(unsigned i=0;i<count;i++){auto item=record(u32(current_,p+8)+i);require(u32(current_,item+20)==1,"Non-numeric color channel");offsets.push_back(item+8);}
+            auto first=u32(current_,p+8);require(first<=nodes_ && count<=nodes_-first,"Invalid paint color records");
+            for(unsigned i=0;i<count;i++){auto item=record(first+i);require(u32(current_,item+20)==1,"Non-numeric color channel");offsets.push_back(item+8);}
         }
         return offsets;
     }
@@ -88,7 +90,7 @@ public:
         for(unsigned i=0;i<constantCount;i++) {
             require(end<lua_.size(),"Truncated Lua constant");auto type=lua_[end++];
             if(type==3)end+=4;
-            else if(type==4){auto length=u32(lua_,end);end+=4;require(length>0 && length<=lua_.size()-end,"Invalid Lua string");end+=length;require(lua_[end-1]==0,"Unterminated Lua string");}
+            else if(type==4){require(lua_.size()-end>=4,"Truncated Lua string length");auto length=u32(lua_,end);end+=4;require(length>0 && length<=lua_.size()-end,"Invalid Lua string");end+=length;require(lua_[end-1]==0,"Unterminated Lua string");}
             else if(type==1)end++;
             else require(type==0,"Unsupported Lua constant");
             require(end<=lua_.size(),"Truncated Lua constant payload");
@@ -123,7 +125,7 @@ public:
         put32(out,constantCount);out.insert(out.end(),lua_.begin()+constantsAt+4,lua_.begin()+end);
         out.insert(out.end(),extraConstants.begin(),extraConstants.end());out.insert(out.end(),lua_.begin()+end,lua_.end());return out;
     }
-    int price(const PaintSelection &p)const{auto found=prices_.find({p.car,p.packIndex});if(found!=prices_.end())return found->second;auto v=get(p,"packPrice",1);return v.empty()?0:int(v[0]);}
+    int price(const PaintSelection &p)const{auto found=prices_.find({p.car,p.packIndex});if(found!=prices_.end())return found->second;auto v=get(p,"packPrice",1);if(v.empty())return 0;require(std::isfinite(v[0]) && double(v[0])>=double(INT32_MIN) && double(v[0])<=double(INT32_MAX),"Invalid paint price");return int(v[0]);}
     void setPrice(const PaintSelection&p,int value){require(value>=0&&value<=10000000,"Paint price must be 0–10,000,000");prices_[{p.car,p.packIndex}]=value;}
     std::map<std::string,Bytes> files() const {
         auto cfg=current_,lua=luaBytes();if(!prices_.empty()){
