@@ -158,6 +158,7 @@ int main(int argc,char **argv) {
         }
         require(count==30,"Expected original 30 decal targets");std::cout<<"PASS all 30 original decal layouts and UV models\n";
     }
+    {Json roots=Json::array({configScalar("name","Å 🚗")});auto encoded=configEncode(roots);require(Json::parse(Config(encoded).json())==roots,"Unicode config round trip failed");}
     fs::remove_all(root);std::cout<<"PASS BC2/BC3 alpha, RGB, mips, PNG failures, no-op, metadata preservation, ownership and path refusal\n";
  }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}
 }

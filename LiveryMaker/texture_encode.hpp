@@ -25,6 +25,7 @@ inline Image decodePNG(const Bytes &encoded) {
 
 inline Image resize(const Image &source, unsigned width, unsigned height) {
     require(source.width && source.height && width && height, "Invalid image size");
+    require(source.pixels.size() == size_t(source.width) * source.height * 4, "Image pixel buffer size mismatch");
     require(width <= 4096 && height <= 4096, "Image exceeds 4096 px");
     if (source.width == width && source.height == height) return source;
     Image out{width, height, Bytes(size_t(width) * height * 4)};
@@ -34,11 +35,12 @@ inline Image resize(const Image &source, unsigned width, unsigned height) {
         for (unsigned y = 0; y < height; y++)
             for (unsigned x = 0; x < width; x++)
                 for (int c = 0; c < 4; c++) {
-                    unsigned sum = 0;
+                    uint64_t sum = 0;
                     for (unsigned dy = 0; dy < by; dy++)
                         for (unsigned dx = 0; dx < bx; dx++)
                             sum += source.pixels[((size_t(y) * by + dy) * source.width + x * bx + dx) * 4 + c];
-                    out.pixels[(size_t(y) * width + x) * 4 + c] = uint8_t((sum + bx * by / 2) / (bx * by));
+                    uint64_t count = uint64_t(bx) * by;
+                    out.pixels[(size_t(y) * width + x) * 4 + c] = uint8_t((sum + count / 2) / count);
                 }
         return out;
     }
@@ -75,6 +77,7 @@ inline bool hasAlpha(const Image &image) {
 
 inline Bytes buildDDS(const Image &source, const char *fourcc, unsigned levelLimit = 0) {
     require(source.width && source.height, "Empty texture");
+    require(source.pixels.size() == size_t(source.width) * source.height * 4, "Image pixel buffer size mismatch");
     bool bc1 = std::string(fourcc) == "DXT1";
     bool bc3 = std::string(fourcc) == "DXT5";
     require(bc1 || bc3, "Only DXT1 and DXT5 are supported for imported textures");

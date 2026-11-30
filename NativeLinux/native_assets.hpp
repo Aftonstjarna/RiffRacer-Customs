@@ -33,6 +33,18 @@ struct Model {
     std::vector<AssetMesh> meshes;
     std::vector<AssetNode> nodes;
 };
+// Decoded output is bounded independently of the input file. Shared material
+// parameters, overlapping mesh buffers and texture slices must not amplify a
+// small archive into unbounded allocations.
+constexpr uint32_t maximumEadbMaterials = 4096;
+constexpr uint32_t maximumEadbParameters = 65536;
+constexpr uint32_t maximumEadbMeshes = 65536;
+constexpr uint32_t maximumEadbNodes = 4096;
+constexpr uint64_t maximumEadbSelectedParameters = 1000000;
+constexpr uint64_t maximumEadbVertices = 2000000;
+constexpr uint64_t maximumEadbIndices = 6000000;
+constexpr uint32_t maximumTextures = 65536;
+constexpr uint64_t maximumTextureBytes = 512ULL * 1024 * 1024;
 inline float half(uint16_t h) {
     int sign = (h & 0x8000) ? -1 : 1;
     unsigned exp = (h >> 10) & 31, mant = h & 1023;
@@ -52,6 +64,9 @@ inline Model decodeModel(const Bytes &b) {
                 u32(b, 8) == 1,
             "expected PC EADB v38");
     uint32_t mc = u32(b, 12), pc = u32(b, 16), nc = u32(b, 20), sc = u32(b, 24);
+    require(mc <= maximumEadbMaterials && pc <= maximumEadbParameters && nc <= maximumEadbNodes &&
+                sc <= maximumEadbMeshes,
+            "EADB table exceeds decoded limits");
     uint32_t ma = u32(b, 68), pa = u32(b, 72), na = u32(b, 76), sa = u32(b, 84), la = u32(b, 88),
              va = u32(b, 92), ia = u32(b, 96);
     require(128 <= ma && ma <= pa && pa <= na && na <= sa && sa <= la && la <= va && va <= ia &&
@@ -71,6 +86,7 @@ inline Model decodeModel(const Bytes &b) {
     }
     Model out;
     out.materials = Json::array();
+    uint64_t selectedParameters = 0;
     for (uint32_t i = 0; i < mc; i++) {
         size_t p = ma + i * 464;
         Json slots = Json::array();
@@ -78,6 +94,8 @@ inline Model decodeModel(const Bytes &b) {
             slots.push_back(text(b, p + 64 + j * 32, 32));
         uint32_t n = u32(b, p + 436), first = u32(b, p + 440);
         require(first <= pc && n <= pc - first, "invalid material parameters");
+        selectedParameters += n;
+        require(selectedParameters <= maximumEadbSelectedParameters, "material parameters exceed decoded limit");
         Json selected = Json::array();
         for (uint32_t j = first; j < first + n; j++)
             selected.push_back(params[j]);
@@ -86,6 +104,7 @@ inline Model decodeModel(const Bytes &b) {
                                  {"shader_id", u32(b, p + 444)},
                                  {"parameters", selected}});
     }
+    uint64_t decodedVertices = 0, decodedIndices = 0;
     for (uint32_t i = 0; i < sc; i++) {
         size_t p = sa + i * 48;
         uint32_t flags = u32(b, p), stride = u32(b, p + 4), fv = u32(b, p + 8), vc = u32(b, p + 12),
@@ -96,6 +115,10 @@ inline Model decodeModel(const Bytes &b) {
         require(uint64_t(va) + (uint64_t(fv) + vc) * stride <= ia &&
                     uint64_t(ia) + (uint64_t(fi) + ic) * 2 <= b.size(),
                 "mesh buffer outside file");
+        decodedVertices += vc;
+        decodedIndices += ic;
+        require(decodedVertices <= maximumEadbVertices && decodedIndices <= maximumEadbIndices,
+                "mesh data exceeds decoded limits");
         AssetMesh m;
         m.material = flags & 0xfff;
         m.flags = flags;
@@ -143,17 +166,21 @@ inline std::vector<Texture> decodeTextures(const Bytes &b) {
                 u32(b, 8) == 4,
             "expected TABT v4");
     uint32_t count = u32(b, 16), poolSize = u32(b, 20), payloadSize = u32(b, 24);
+    require(count <= maximumTextures && payloadSize <= maximumTextureBytes, "texture atlas exceeds decoded limits");
     size_t strings = 28 + uint64_t(count) * 24, payload = strings + poolSize;
     require(payload == u32(b, 12) && payload <= b.size() && payload + payloadSize == b.size(),
             "invalid TABT lengths");
     std::set<std::string> names;
     std::vector<Texture> out;
+    uint64_t decodedBytes = 0;
     for (uint32_t i = 0; i < count; i++) {
         size_t p = 28 + i * 24;
         uint32_t name = u32(b, p), offset = u32(b, p + 4), size = u32(b, p + 8),
                  width = u32(b, p + 12), height = u32(b, p + 16), flags = u32(b, p + 20);
         require(name < poolSize && offset <= payloadSize && size <= payloadSize - offset,
                 "invalid texture range");
+        decodedBytes += size;
+        require(decodedBytes <= maximumTextureBytes, "texture payloads exceed decoded limits");
         std::string label = text(b, strings + name, poolSize - name);
         require(!label.empty() && names.insert(label).second, "duplicate texture name");
         Bytes dds(b.begin() + payload + offset, b.begin() + payload + offset + size);

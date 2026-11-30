@@ -29,10 +29,17 @@ static uint16_t u16(const Bytes &b, size_t p) {
     require(p <= b.size() && b.size() - p >= 2, "truncated data");
     return uint16_t(b[p]) | uint16_t(b[p + 1]) << 8;
 }
-static Bytes read(const std::string &path) {
+static Bytes read(const std::string &path, size_t maxBytes = SIZE_MAX) {
     std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
     require(bool(f), "cannot open " + path);
-    return Bytes(std::istreambuf_iterator<char>(f), {});
+    f.seekg(0, std::ios::end);
+    auto end = f.tellg();
+    require(end >= 0 && uint64_t(end) <= maxBytes, "file exceeds the allowed size: " + path);
+    f.seekg(0, std::ios::beg);
+    Bytes out(static_cast<size_t>(end));
+    if (!out.empty()) f.read(reinterpret_cast<char *>(out.data()), std::streamsize(out.size()));
+    require(!f.bad() && size_t(f.gcount()) == out.size(), "cannot read " + path);
+    return out;
 }
 static std::string quote(const std::string &s) {
     std::ostringstream o;
@@ -40,11 +47,11 @@ static std::string quote(const std::string &s) {
     for (unsigned char c : s) {
         if (c == '"' || c == '\\')
             o << '\\' << c;
-        else if (c < 32 || c >= 127)
+        else if (c < 32 || c == 127)
             o << "\\u00" << std::hex << std::setw(2) << std::setfill('0') << unsigned(c)
               << std::dec;
         else
-            o << c;
+            o << char(c);
     }
     o << '"';
     return o.str();
@@ -60,7 +67,7 @@ class Archive {
 
   public:
     std::vector<Entry> entries;
-    explicit Archive(const std::string &path) : bytes(read(path)) {
+    explicit Archive(const std::string &path) : bytes(read(path, 2ULL * 1024 * 1024 * 1024)) {
         require(bytes.size() >= 22, "truncated ZIP");
         size_t end = bytes.size() - 22;
         const size_t first = bytes.size() > 65557 ? bytes.size() - 65557 : 0;

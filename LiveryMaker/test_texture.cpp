@@ -62,6 +62,9 @@ int main() {
     CHECK(resized.width == 64 && resized.height == 32 && resized.pixels.size() == 64 * 32 * 4);
     auto blocky = resize(gradient(64, 64, false), 16, 16);
     CHECK(blocky.width == 16 && blocky.height == 16);
+    bool rejected = false;
+    try { (void)resize(Image{4, 4, Bytes(3)}, 2, 2); } catch (const std::exception &) { rejected = true; }
+    CHECK(rejected);
     CHECK(powerOfTwo(2048, 64, 1024) == 1024 && powerOfTwo(512, 64, 1024) == 512 && powerOfTwo(100, 64, 1024) == 64);
 
     // A TABT atlas round-trips names, dimensions, flags and texture payloads.
