@@ -12,6 +12,9 @@ int main() {
             throw std::runtime_error(message);
         }
         g_setenv("XDG_CONFIG_HOME", directory, true);
+#ifdef _WIN32
+        g_setenv("APPDATA", directory, true);
+#endif
         auto file = fs::u8path(settingsPath());
         fs::create_directories(file.parent_path());
         const char *initial = "[Update]\nChannel=beta\nCheckAtStartup=false\nLastCheck=123\n\n[Editor]\nGameFolder=/old\n";
