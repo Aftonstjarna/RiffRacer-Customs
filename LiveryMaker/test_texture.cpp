@@ -82,7 +82,7 @@ int main() {
     CHECK(decodeTextures(appended).size() == 3);
 
     // PNG memory decoding accepts what the editor writes.
-    auto pngPath = fs::temp_directory_path() / "customs-texture-test.png";
+    auto pngPath = fs::temp_directory_path() / ("customs-texture-test-" + std::to_string(processId()) + ".png");
     savePNG(pngPath, source);
     auto png = read(pngPath.u8string());
     fs::remove(pngPath);

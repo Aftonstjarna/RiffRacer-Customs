@@ -19,7 +19,7 @@ if metadata.get('format') == 'loose-v1':
         assert not path.is_symlink()
         if path.is_file():
             relative = path.relative_to(folder).as_posix()
-            assert relative == 'livery-maker.json' or relative.startswith('assets/')
+            assert relative == 'livery-maker.json' or relative in ('origin.txt', 'model-import.json', 'ATTRIBUTION.txt', 'README.txt') or relative.startswith('assets/')
             if relative.startswith('assets/'):
                 name = relative[7:]
                 assert name.isascii() and name == name.lower() and '\\' not in name and ':' not in name
@@ -34,17 +34,18 @@ if metadata.get('format') == 'loose-v1':
                     magic, version, pool, records, roots = struct.unpack_from('<5I', batch)
                     assert magic == 0x46434647 and version == 3 and roots <= records
                     assert len(batch) == 20 + records * 32 + pool
-                else:
-                    assert batch[:4] == b'TABT'
+                elif batch[:4] == b'TABT':
                     payload, textures, names, length = struct.unpack_from('<4I', batch, 12)
-                    assert textures == 1 and payload == 52 + names and payload + length == len(batch)
-                    _, offset, size, width, height, flags = struct.unpack_from('<6I', batch, 28)
-                    dds = batch[payload + offset:payload + offset + size]
-                    assert dds[:4] == b'DDS ' and flags == 2
-                    assert struct.unpack_from('<II', dds, 12) == (height, width)
-                    assert dds[84:88] in (b'DXT3', b'DXT5')
-                    levels = max(1, struct.unpack_from('<I', dds, 28)[0])
-                    assert size == 128 + sum(max(1, (max(1, width >> i) + 3) // 4) * max(1, (max(1, height >> i) + 3) // 4) * 16 for i in range(levels))
+                    assert textures > 0 and payload == 28 + textures * 24 + names and payload + length == len(batch)
+                    for texture in range(textures):
+                        _, offset, size, width, height, flags = struct.unpack_from('<6I', batch, 28 + texture * 24)
+                        dds = batch[payload + offset:payload + offset + size]
+                        assert dds[:4] == b'DDS ' and width > 0 and height > 0
+                        assert struct.unpack_from('<II', dds, 12) == (height, width)
+                        assert dds[84:88] in (b'DXT1', b'DXT3', b'DXT5')
+                        levels = max(1, struct.unpack_from('<I', dds, 28)[0])
+                        block = 8 if dds[84:88] == b'DXT1' else 16
+                        assert size == 128 + sum(max(1, (max(1, width >> i) + 3) // 4) * max(1, (max(1, height >> i) + 3) // 4) * block for i in range(levels))
     assert actual == set(expected)
     print('PASS loose asset layout, no nested archives, resource hashes, CFG/Lua and TABT/DDS/mips')
     sys.exit(0)

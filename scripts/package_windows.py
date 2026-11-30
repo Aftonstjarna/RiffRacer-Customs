@@ -13,7 +13,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--prefix', type=Path, required=True)
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
-version = (root / 'VERSION').read_text().strip()
+version = (root / 'VERSION').read_text(encoding='utf-8').strip()
 name = f'RiffRacer-Customs-{version}-windows-x64'
 stage = root / 'build' / name
 if stage.exists():
@@ -73,6 +73,9 @@ archive = dist/(name+'.zip')
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as output:
     for path in sorted(stage.rglob('*')):
         if path.is_file():
-            output.write(path, name+'/'+path.relative_to(stage).as_posix())
+            info = zipfile.ZipInfo(name+'/'+path.relative_to(stage).as_posix(), (1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            output.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 (dist/'SHA256SUMS').write_text(hashlib.sha256(archive.read_bytes()).hexdigest()+'  '+archive.name+'\n', encoding='utf-8')
 print(stage)

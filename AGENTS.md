@@ -53,7 +53,7 @@ rules are listed at the end.
 ## Original-file reference
 
 - Use ReRiff's recorded unmodified Windows game reference for file hashes and
-  byte comparisons. `packaging/vanilla-reference.json` records the executable
+  byte comparisons. ReRiff's `packaging/vanilla-reference.json` records the executable
   and DLL SHA-256 hashes, sizes and Steam depot/build/manifest identifiers.
   Compare working copies and backups against this baseline before treating
   them as original game files.

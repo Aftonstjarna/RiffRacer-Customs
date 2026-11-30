@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+if [[ ${CUSTOMS_CONTAINER_BUILD:-0} != 1 && ! -e /.dockerenv && ! -e /.containerenv ]]; then
+  echo "Run package_linux.sh in the pinned container (see packaging/Containerfile.anylinux)." >&2
+  exit 1
+fi
 version=$(cat VERSION)
 export VERSION="$version"
 [[ $(uname -m) == x86_64 ]]

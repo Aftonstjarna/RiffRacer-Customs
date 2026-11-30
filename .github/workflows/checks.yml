@@ -10,7 +10,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - name: Install development dependencies
         run: |
           sources="$RUNNER_TEMP/customs-ubuntu.list"
@@ -25,30 +27,35 @@ jobs:
         run: |
           make -C LiveryMaker all test
           xvfb-run -a build/livery-maker/reriff-livery-maker --smoke-package build/linux-smoke.png
+          test -s build/linux-smoke.png
           xvfb-run -a build/livery-maker/reriff-livery-maker --smoke-update-dialog build/update-dialog.png
           test -s build/update-dialog.png
   anylinux:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - name: Build AnyLinux AppImage
         run: |
           docker build -t customs-anylinux -f packaging/Containerfile.anylinux .
           docker run --rm -v "$PWD:/src" customs-anylinux
       - name: Test on musl without GTK or FUSE
         run: |
-          docker run --rm -v "$PWD:/src" -w /src alpine:3.22 sh -ec '
+          docker run --rm -v "$PWD:/src" -w /src alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f sh -ec '
             apk add --no-cache xvfb-run
             xvfb-run -a dist/*.AppImage --smoke-package /src/build/anylinux/alpine-smoke.png
             test -s /src/build/anylinux/alpine-smoke.png
+            xvfb-run -a dist/*.AppImage --smoke-update-dialog /src/build/anylinux/update-dialog.png
+            test -s /src/build/anylinux/update-dialog.png
           '
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: linux-release
           path: dist/*
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
           name: linux-validation
@@ -60,8 +67,10 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v6
-      - uses: msys2/setup-msys2@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
         with:
           msystem: UCRT64
           update: true
@@ -97,12 +106,12 @@ jobs:
           if ($updates.ExitCode -ne 0) { throw "Update dialog smoke failed: $($updates.ExitCode)" }
           if (!(Test-Path build/windows/update-dialog.png)) { throw 'Update dialog screenshot missing' }
           if (!(Test-Path "$package/etc/ssl/certs/ca-bundle.crt")) { throw 'TLS certificate bundle missing from package' }
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: windows-release
           path: dist/*
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
           name: windows-validation

@@ -1,4 +1,5 @@
-FROM docker.io/library/archlinux:base
+FROM docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
 RUN pacman -Syu --noconfirm base-devel gtk3 libpng openssl patchelf strace wget curl xorg-server-xvfb xorg-xauth ttf-dejavu python git && pacman -Scc --noconfirm
+ENV CUSTOMS_CONTAINER_BUILD=1
 WORKDIR /src
 CMD ["bash", "scripts/package_linux.sh"]

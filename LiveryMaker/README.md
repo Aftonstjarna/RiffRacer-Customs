@@ -7,7 +7,7 @@ those are intentional new tooling, not matching-source reconstruction.
 
 ## Build and run
 
-Dependencies: C++17 compiler, GTK3 development libraries, libpng, zlib, OpenSSL.
+Dependencies: C++17 compiler, GTK3 development libraries, libpng, zlib, OpenSSL and libcurl.
 
 ```sh
 make -C LiveryMaker all test

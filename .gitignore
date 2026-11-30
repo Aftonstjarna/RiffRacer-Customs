@@ -1,5 +1,8 @@
 /build/
 *.o
 __pycache__/
-
+*.pyc
+*.png
+*.exe
+native-probe*
 /dist/
