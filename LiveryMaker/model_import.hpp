@@ -162,6 +162,7 @@ inline Result convert(const Source&s,const Bytes&original,const Options&o,const 
  Bytes materials(original.begin()+ma0,original.begin()+ma0+size_t(mc0)*464),params(original.begin()+pa0,original.begin()+na0);std::vector<int> bindingMaterial(plan.materials.size(),-1);
  for(size_t i=0;i<plan.materials.size();i++){const auto &spec=plan.materials[i];int templateMaterial=donorMaterial(spec.templateMaterial);require(templateMaterial>=0&&templateMaterial<int(native.materials.size()),"Donor lacks material template "+spec.templateMaterial);Bytes record(original.begin()+ma0+size_t(templateMaterial)*464,original.begin()+ma0+size_t(templateMaterial+1)*464);
   std::string templateName=text(record,0,64);auto suffixAt=templateName.find('_');std::string suffix=suffixAt==std::string::npos?"":templateName.substr(suffixAt);std::string name=spec.name;if(name.size()+suffix.size()<64)name+=suffix;
+  require(!name.empty()&&name.size()<64&&name.find('\0')==std::string::npos,"Material name is too long or empty");
   std::fill(record.begin(),record.begin()+64,0);std::memcpy(record.data(),name.data(),name.size());
   std::fill(record.begin()+64,record.begin()+64+8*32,0);
   if(!spec.texture.empty()){std::string slot=spec.texture+".tga";require(slot.size()<32,"Texture name is too long for a native material slot");std::memcpy(record.data()+64,slot.data(),slot.size());}

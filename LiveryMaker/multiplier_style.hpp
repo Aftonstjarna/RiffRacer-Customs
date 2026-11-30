@@ -10,7 +10,11 @@ inline Bytes hudStyleBatch(const Bytes&original,const Bytes&donor,const std::str
  auto textures=decodeTextures(original),replacement=decodeTextures(donor);auto selected=std::find_if(replacement.begin(),replacement.end(),[&](const Texture&t){return t.name==name;});require(selected!=replacement.end(),"Style source has no "+name+" texture");auto target=std::find_if(textures.begin(),textures.end(),[&](const Texture&t){return t.name==name;});require(target!=textures.end(),"This car has no supported "+name+" atlas");require(target->width==selected->width&&target->height==selected->height&&target->fourcc==selected->fourcc&&target->mips==selected->mips&&target->flags==selected->flags&&target->caps==selected->caps,"Incompatible "+name+" atlas layout");
  // Native variants have the same DDS layout. Refuse unknown layouts rather than
  // rewriting unrelated offsets or data in an imported/custom HUD batch.
- size_t index=std::distance(textures.begin(),target),record=28+index*24,begin=u32(original,12)+u32(original,record+4),size=u32(original,record+8);require(size==selected->dds.size(),"Incompatible "+name+" payload size");Bytes out=original;std::copy(selected->dds.begin(),selected->dds.end(),out.begin()+begin);auto checked=decodeTextures(out);for(size_t i=0;i<textures.size();i++)require(checked[i].dds==(i==index?selected->dds:textures[i].dds),"Unexpected HUD texture change");return out;
+ size_t index=std::distance(textures.begin(),target),record=28+index*24;
+ require(record+12<=original.size(),"Truncated "+name+" atlas record");
+ uint64_t begin=uint64_t(u32(original,12))+u32(original,record+4),size=u32(original,record+8);
+ require(begin<=original.size() && size<=original.size()-begin,"Incompatible "+name+" payload bounds");
+ require(size==selected->dds.size(),"Incompatible "+name+" payload size");Bytes out=original;std::copy(selected->dds.begin(),selected->dds.end(),out.begin()+size_t(begin));auto checked=decodeTextures(out);for(size_t i=0;i<textures.size();i++)require(checked[i].dds==(i==index?selected->dds:textures[i].dds),"Unexpected HUD texture change");return out;
 }
 inline Bytes multiplierStyleBatch(const Bytes&original,const Bytes&donor){return hudStyleBatch(original,donor,"multiplier");}
 inline Bytes meterStyleBatch(const Bytes&original,const Bytes&donor){return hudStyleBatch(original,donor,"car_meter");}
