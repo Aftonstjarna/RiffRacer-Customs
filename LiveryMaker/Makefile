@@ -1,8 +1,8 @@
 CXX ?= c++
 CXXFLAGS ?= -O2 -g
-CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -Werror
+override CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -Werror
 VERSION := $(shell cat ../VERSION)
-CXXFLAGS += -DCUSTOMS_VERSION=\"$(VERSION)\"
+override CXXFLAGS += -DCUSTOMS_VERSION=\"$(VERSION)\"
 OUT ?= ../build/livery-maker
 LDFLAGS ?=
 EXEEXT ?=
