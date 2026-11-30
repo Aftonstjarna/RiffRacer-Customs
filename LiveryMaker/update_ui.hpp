@@ -308,7 +308,7 @@ inline fs::path editorPath() {
 }
 #endif
 
-inline void installPackage(const fs::path &package, const std::string &version) {
+inline void installPackage(const fs::path &package, const std::string &version, const std::string &expected) {
 #if defined(_WIN32)
     auto executable = editorPath();
     auto directory = executable.parent_path();
@@ -322,6 +322,7 @@ $package=$env:CUSTOMS_UPDATE_PACKAGE
 $destination=$env:CUSTOMS_UPDATE_DESTINATION
 $executable=$env:CUSTOMS_UPDATE_EXECUTABLE
 $version=$env:CUSTOMS_UPDATE_VERSION
+$expected=$env:CUSTOMS_UPDATE_SHA256
 $result=$env:CUSTOMS_UPDATE_RESULT
 $helper=$MyInvocation.MyCommand.Path
 function Write-Result([string]$text){New-Item -ItemType Directory -Force (Split-Path -Parent $result)|Out-Null;Set-Content -LiteralPath $result -Value $text -Encoding UTF8}
@@ -329,18 +330,20 @@ $stage=Join-Path (Split-Path -Parent $destination) ('customs-update-'+[guid]::Ne
 $backup=$destination+'.old-'+$pidToWait
 try{
   try{Wait-Process -Id $pidToWait -Timeout 120 -ErrorAction Stop}catch{}
+  if((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'The update package changed before installation.'}
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $zip=[System.IO.Compression.ZipFile]::OpenRead($package)
   try{
     foreach($entry in $zip.Entries){
       $name=$entry.FullName.Replace('\','/')
-      if($name.StartsWith('/') -or $name -match '(^|/)\.\.(/|$)'){throw 'The update package contains an unsafe path.'}
+      if($name.StartsWith('/') -or $name.Contains(':') -or $name -match '(^|/)\.\.(/|$)'){throw 'The update package contains an unsafe path.'}
     }
   }finally{$zip.Dispose()}
   Expand-Archive -LiteralPath $package -DestinationPath $stage -Force
   $files=@(Get-ChildItem -LiteralPath $stage -File)
   $folders=@(Get-ChildItem -LiteralPath $stage -Directory)
   if($files.Count -ne 0 -or $folders.Count -ne 1){throw 'The update package does not contain exactly one application folder.'}
+  if(!(Test-Path -LiteralPath (Join-Path $folders[0].FullName (Split-Path -Leaf $executable)) -PathType Leaf)){throw 'The update package does not contain the application executable.'}
   if(Test-Path -LiteralPath $backup){throw 'A previous update left '+$backup+'; remove it and try again.'}
   Move-Item -LiteralPath $destination -Destination $backup -ErrorAction Stop
   try{
@@ -387,6 +390,7 @@ try{
     setEnvironment("CUSTOMS_UPDATE_DESTINATION", directory.u8string());
     setEnvironment("CUSTOMS_UPDATE_EXECUTABLE", executable.u8string());
     setEnvironment("CUSTOMS_UPDATE_VERSION", version);
+    setEnvironment("CUSTOMS_UPDATE_SHA256", expected);
     setEnvironment("CUSTOMS_UPDATE_RESULT", result);
     auto scriptPath = script.u8string();
     auto powershellPath = powershell.u8string();
@@ -400,7 +404,7 @@ try{
     bool ok = g_spawn_async(workingDirectory.c_str(), argv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr,
                             nullptr, &error);
     for (const char *name : {"CUSTOMS_UPDATE_PID", "CUSTOMS_UPDATE_PACKAGE", "CUSTOMS_UPDATE_DESTINATION",
-                             "CUSTOMS_UPDATE_EXECUTABLE", "CUSTOMS_UPDATE_VERSION", "CUSTOMS_UPDATE_RESULT"})
+                             "CUSTOMS_UPDATE_EXECUTABLE", "CUSTOMS_UPDATE_VERSION", "CUSTOMS_UPDATE_SHA256", "CUSTOMS_UPDATE_RESULT"})
         g_unsetenv(name);
     std::string message = error ? error->message : "Cannot start the update helper";
     if (error) g_error_free(error);
@@ -439,6 +443,7 @@ try{
         int closed = close(descriptor);
         descriptor = -1;
         require(closed == 0, "Cannot finish the update package");
+        require(lowerHex(fileSha256(incoming)) == expected, "The update package changed before installation");
         fs::rename(incoming, target, error);
         require(!error, "Cannot replace the running AppImage (" + error.message() +
                             "). Install the update manually.");
@@ -632,7 +637,7 @@ inline void installWorker(std::shared_ptr<State> state) {
             state->message = "Installing " + release.version + ". Riff Racer Customs will restart.";
             state->percent = -1;
         }
-        installPackage(package, release.version);
+        installPackage(package, release.version, expected);
 #ifdef _WIN32
         // The PowerShell helper owns the package and script until it exits.
         if (temporary) temporary->keep = true;
