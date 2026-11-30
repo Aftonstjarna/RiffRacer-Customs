@@ -1,3 +1,57 @@
+# RiffRacer Customs 0.3.7
+
+## In-game summary
+
+- Updater installs use private files and verified atomic swaps.
+- Malformed models, paint data and previews fail safely.
+- Settings and update checks are more reliable.
+
+## Full release notes
+
+- Harden updater downloads and installation. Downloads use a private temporary
+  folder, exclusive file creation, a second SHA-256 check immediately before
+  installation, and an atomic Linux replacement with an fsync. The Windows
+  helper is invoked by full path and receives paths through environment
+  variables, validates archive entries before extraction, stages beside the
+  application, verifies the executable, restores the previous install if
+  launch fails, and removes its helper files.
+- Harden update checks. Draft releases with null publication times and null
+  bodies no longer reject the release page; checksum lines must separate the
+  digest from the filename; redirects are limited to GitHub hosts; transfers
+  have timeouts; progress is clamped; workers are joined instead of detached;
+  and the editor closes cleanly after an update.
+- Preserve update settings when remembering the game folder. `settings.ini`
+  keeps its `[Update]` channel, startup-check and last-check values.
+- Bound native data before allocation and copying. Paint records and string
+  offsets, multiplier atlas slices, material names, texture buffers, decoded
+  EADB/TABT payloads and embedded GLB images are checked; large or overlapping
+  data is rejected with an error instead of allocating or writing out of bounds.
+- Preserve UTF-8 config strings and cap archive reads. Non-ASCII artist, song
+  and display names round-trip through the native config writer, and oversized
+  archives are refused.
+- Guard preview and editor paths. Missing mesh normals, UVs or indices, empty
+  HUD atlases, non-finite snap values, invalid template/livery paths, and null
+  GTK file chooser results now fail safely instead of crashing. Template and
+  publish writes stage and roll back atomically, and attachment focus callbacks
+  are canceled with the editor.
+- Harden build and CI. Add an AddressSanitizer/UndefinedBehaviorSanitizer test
+  target, stack-protector/PIE/RELRO hardening, compile checks for the remaining
+  fixture tests, deterministic Windows ZIP timestamps, pinned GitHub Actions and
+  container base images, persistent-credential opt-out, and non-empty smoke
+  screenshot checks.
+
+Validation: `make -C LiveryMaker all test`, the ASan/UBSan test target, the
+unified, mod-attachment and importer GUI smokes, and the fixture-driven
+mod-editor, mod-appearance, multiplier and economy tests pass. Windows, Linux
+and AnyLinux packages are built and smoke-tested. The stable update path from
+0.3.6 is verified after publication.
+
+Limitations: package signing is not included in this release. Existing mod
+formats and exported packages are unchanged. Some audit items, including
+performance caching and broader GTK lifecycle cleanup, remain follow-up work.
+
+---
+
 # RiffRacer Customs 0.3.6
 
 ## In-game summary
