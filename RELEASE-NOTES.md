@@ -1,3 +1,80 @@
+# RiffRacer Customs 0.3.6
+
+## In-game summary
+
+- Import animated cars with custom part colors, textures and body height.
+- Custom car names keep stock tokens and work in every language.
+- Collision height stays donor-sized, so pickups and tokens still work.
+
+## Full release notes
+
+- Import static animated GLBs. Animations on non-skinned models are ignored and
+  the default pose is used; skinned models are still refused. Dense models are
+  simplified to the native 16-bit vertex budget at Light, Vanilla and High
+  detail; Full keeps source detail and reports the limit.
+- Keep imported part colors. **Keep imported part colors** creates one native
+  material per source material, using its base-color texture or solid
+  `baseColorFactor`, including alpha. Car paint and livery no longer affect
+  those parts. The choice is stored in `model-import.json` and retained by
+  template rebuilds.
+- Add material authoring. The Livery tab can select a source material and
+  import or save its PNG, or save a per-material UV template at the texture's
+  size. PNG import replaces the atlas texture, preserves its format and mip
+  chain, and updates the approximate preview color.
+- Export livery templates to a folder. **Export livery template** writes a
+  transparent PNG with UV outlines without adding a decal or changing the
+  paint. Cars without livery UVs report that material templates should be used
+  instead.
+- Add body height controls. **Body height scale** stretches or squashes the
+  imported body vertically around its lowest fitted point; **Body height
+  offset** raises or lowers it over the wheels. Imported wheels keep their
+  shape, ground contact, wheelbase and track. Collision, effect shells, shadow
+  and garage-box fitting follow the adjusted body. Both values persist in the
+  import recipe and templates.
+- Keep the donor collision height. **Fit collision hull** now fits only width
+  and length; the hull's vertical range and broadphase Y size stay donor-sized.
+  This prevents tall imported bodies from enlarging player trigger bounds and
+  making floating boost pickups or tokens miss their plane test. The
+  `collision_fit` report records the donor-sized `target_top` and the imported
+  `body_top`.
+- Fix custom car name packaging. Names are written to the donor's stock token
+  instead of adding a new Common token, so stock token order and indices stay
+  unchanged and packages ship no modified `tokens.dat`. ReRiff's car-slot
+  composer creates the native car token from the donor token. **Apply names**,
+  paint mods and template rebuilds use the same donor token.
+- Keep names consistent across languages. An imported car retains its **Apply
+  names to all languages** choice; later **Apply names** updates all eight banks
+  instead of only US and GB.
+- Omit `customs_unlocks.txt` from car packages. ReRiff regenerates the marker
+  from the composed `unlocks_pc.cfg` and `.luac`, so different cars and unlock
+  rules compose without conflicts. Non-car packages that rely on the marker
+  keep it.
+- Refuse to create a new Common localization token. A missing name token now
+  reports an error instead of shifting native indices; custom names use the
+  donor token.
+- Add regressions for animated static and skinned GLBs, the vertex budget,
+  per-material colors and textures, material UVs, livery template export,
+  body height movement without wheel movement, template persistence, donor
+  collision height, donor-token name packaging, all-locale names and custom
+  unlock export.
+
+Validation: all unit tests, the owner Impala test, and the unified,
+mod-attachment and importer smokes pass. The Patty Wagon GLB imports with the
+Bolt donor; a 5.32 m body keeps the donor `hon` collision at 0.06–1.15 m.
+Windows, Linux and AnyLinux packages are built and smoke-tested. The stable
+update path from 0.3.5 is verified after publication.
+
+Compatibility: custom cars need ReRiff car-slot composition. Packages exported
+before 0.3.6 may have an inserted Common token or per-mod unlock marker; the
+editor can still read them, but re-export for the current format. Tall cars
+exported before the collision-height fix need a re-export with **Fit collision
+hull** on. Names changed before the all-language fix may differ between US/GB
+and other languages; apply the wanted name and re-export. Skinning is not
+converted, and dense models lose detail when reduced to the native vertex
+budget. Material previews approximate alpha, metallic/roughness and lighting.
+
+---
+
 # RiffRacer Customs 0.3.6-beta.8
 
 ## In-game summary
