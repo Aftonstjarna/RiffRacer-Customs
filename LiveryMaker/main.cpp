@@ -3,6 +3,7 @@
 #include <gtk/gtk.h>
 #include <memory>
 using namespace livery;
+static std::string dialogPath(GtkWidget *chooser){auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));std::string result=value?value:"";g_free(value);return result;}
 static void saveSurface(cairo_surface_t *surface,const fs::path &path) {
     Bytes bytes;
     auto status=cairo_surface_write_to_png_stream(surface,+[](void *closure,const unsigned char *data,unsigned length) {
@@ -66,7 +67,7 @@ struct App {
         if(action==GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER && gameFolder.size())
             gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(d),gameFolder.c_str());
         if(suggest)gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d),suggest);
-        std::string p;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT){auto *s=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));p=s;g_free(s);}gtk_widget_destroy(d);return p;
+        std::string p;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT)p=dialogPath(d);gtk_widget_destroy(d);return p;
     }
     static std::string exportSlug(const std::string &name,const std::string &fallback){
         std::string base;for(unsigned char c:name){if(std::isalnum(c))base.push_back(char(std::tolower(c)));else if(!base.empty()&&base.back()!='-')base.push_back('-');}
@@ -460,7 +461,7 @@ int main(int argc,char **argv) {
         }
         gtk_init(&argc,&argv);std::string folder=argc==2?argv[1]:rememberedFolder();fs::path mod;int width=1100,height=760;bool maximized=false;
         for(;;){
-            if(folder.empty()||!fs::exists(fs::u8path(folder)/"vfs.zip")){auto *chooser=gtk_file_chooser_dialog_new("Open game folder",nullptr,GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);if(gtk_dialog_run(GTK_DIALOG(chooser))!=GTK_RESPONSE_ACCEPT){gtk_widget_destroy(chooser);return 0;}auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));folder=value;g_free(value);gtk_widget_destroy(chooser);}
+            if(folder.empty()||!fs::exists(fs::u8path(folder)/"vfs.zip")){auto *chooser=gtk_file_chooser_dialog_new("Open game folder",nullptr,GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);if(gtk_dialog_run(GTK_DIALOG(chooser))!=GTK_RESPONSE_ACCEPT){gtk_widget_destroy(chooser);return 0;}folder=dialogPath(chooser);gtk_widget_destroy(chooser);}
             try{Archive stock((fs::u8path(folder)/"vfs.zip").u8string());AttachmentEditor editor(stock,mod);try{rememberFolder(folder);}catch(const std::exception &e){std::cerr<<"Could not remember game folder: "<<e.what()<<'\n';}editor.windowWidth=width;editor.windowHeight=height;editor.maximized=maximized;editor.run(nullptr);if(!editor.restartRequested)return 0;width=editor.windowWidth;height=editor.windowHeight;maximized=editor.maximized;
                 if(editor.requestedAction==0){folder=editor.requestedPath;mod.clear();}else mod=editor.requestedAction==3?fs::path{}:fs::u8path(editor.requestedPath);
             }catch(const std::exception &e){showErrorDialog(nullptr,e.what());folder.clear();mod.clear();}

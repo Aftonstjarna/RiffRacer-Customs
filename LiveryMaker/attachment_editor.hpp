@@ -16,6 +16,7 @@ class AttachmentEditor {
     GtkWidget *dialog_{},*car_{},*node_{},*paint_{},*canvas_{},*status_{};
     std::array<GtkWidget*,9> fields_{};bool updating_=false,unsaved_=false;
     std::string currentCar_;size_t selected_=0,paintIndex_=0;
+    static std::string chosenPath(GtkWidget *chooser){auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));std::string result=value?value:"";g_free(value);return result;}
     GtkWidget *exportMode_{},*exportButton_{},*migrationInfo_{};
     std::unique_ptr<update::UpdatePanel> updates_{};guint focusIdle_=0;
     std::map<std::string,GtkWidget*> migrationDonors_,fallbackCars_;
@@ -135,7 +136,7 @@ class AttachmentEditor {
     std::string chooseArtwork(bool save,const std::string &suggested={}){
         auto *d=gtk_file_chooser_dialog_new(save?"Save livery PNG":"Import PNG livery",GTK_WINDOW(dialog_),save?GTK_FILE_CHOOSER_ACTION_SAVE:GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,save?"Save":"Import",GTK_RESPONSE_ACCEPT,nullptr);
         gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d),true);if(save)gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d),suggested.empty()?"livery.png":suggested.c_str());
-        std::string result;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT){auto *path=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));result=path;g_free(path);}gtk_widget_destroy(d);return result;
+        std::string result;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT)result=chosenPath(d);gtk_widget_destroy(d);return result;
     }
     void artwork(bool save){
         auto p=paintSelection();auto source=appearance_->imageTemplate(p);std::string suggested;
@@ -198,11 +199,11 @@ class AttachmentEditor {
     }
     void saveCarTemplateDialog(){
         auto p=paintSelection();std::string name=exportBaseName(p)+"-car-template";auto *d=gtk_file_chooser_dialog_new("Save car template",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_SAVE,"Cancel",GTK_RESPONSE_CANCEL,"Save",GTK_RESPONSE_ACCEPT,nullptr);gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d),true);gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d),name.c_str());
-        std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT){auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));path=value;g_free(value);}gtk_widget_destroy(d);if(path.empty())return;saveCarTemplateTo(fs::u8path(path));
+        std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT)path=chosenPath(d);gtk_widget_destroy(d);if(path.empty())return;saveCarTemplateTo(fs::u8path(path));
     }
     void applyCarTemplateDialog(){
         auto *d=gtk_file_chooser_dialog_new("Open car template",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);
-        std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT){auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));path=value;g_free(value);}gtk_widget_destroy(d);if(path.empty())return;applyCarTemplateFrom(fs::u8path(path));
+        std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT)path=chosenPath(d);gtk_widget_destroy(d);if(path.empty())return;applyCarTemplateFrom(fs::u8path(path));
     }
     void exportPaintMod(){
         auto p=paintSelection();auto decal=appearance_->decal(p);bool hasNameEdit=nameEdits_.count("car_"+p.car)||nameEdits_.count(paintToken());require(decal||colors_->changed()||hasNameEdit,"No livery or paint changes to export");auto found=exportKinds_.find(paintKey(p));std::string kind=found!=exportKinds_.end()?found->second:(decal?"livery":"template");
@@ -210,7 +211,7 @@ class AttachmentEditor {
         auto *d=gtk_file_chooser_dialog_new("Export paint/livery mod",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_SAVE,"Cancel",GTK_RESPONSE_CANCEL,"Export",GTK_RESPONSE_ACCEPT,nullptr);
         gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d),true);gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d),name.c_str());
         auto *options=gtk_box_new(GTK_ORIENTATION_VERTICAL,4);auto *includePaint=gtk_check_button_new_with_label("Include paint configuration");gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(includePaint),!decal||colors_->changed()||hasNameEdit);if(!decal){gtk_widget_set_sensitive(includePaint,false);gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(includePaint),true);}auto *includeNote=gtk_label_new("Include the full paint configuration (colors, price and names). Uncheck to export only the livery texture.");gtk_label_set_line_wrap(GTK_LABEL(includeNote),true);gtk_label_set_max_width_chars(GTK_LABEL(includeNote),40);gtk_box_pack_start(GTK_BOX(options),includePaint,false,false,0);gtk_box_pack_start(GTK_BOX(options),includeNote,false,false,0);gtk_widget_show_all(options);gtk_file_chooser_set_extra_widget(GTK_FILE_CHOOSER(d),options);
-        std::string path;bool withPaint=true;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT){auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));path=value;g_free(value);withPaint=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(includePaint));}gtk_widget_destroy(d);if(path.empty())return;
+        std::string path;bool withPaint=true;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT){path=chosenPath(d);withPaint=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(includePaint));}gtk_widget_destroy(d);if(path.empty())return;
         auto files=paintModFiles(p,withPaint);require(!files.empty(),"No livery or paint changes to export");require(!fs::exists(path)||fs::is_directory(path),"Choose a folder for the paint mod");
         Json metadata={{"paint_source_sha256",sha(colors_->original())},{"paint_configuration_modified",withPaint&&colors_->changed()},{"selected_car",p.car},{"selected_pack_index",p.packIndex}};
         auto result=publishPaintMod(files,metadata,fs::u8path(path));
@@ -309,12 +310,12 @@ class AttachmentEditor {
     }
     void importModel(){
         if(unsaved_){auto*q=gtk_message_dialog_new(GTK_WINDOW(dialog_),GTK_DIALOG_MODAL,GTK_MESSAGE_QUESTION,GTK_BUTTONS_YES_NO,"Discard unexported edits after importing a new model?");int response=gtk_dialog_run(GTK_DIALOG(q));gtk_widget_destroy(q);if(response!=GTK_RESPONSE_YES)return;}
-        auto*chooser=gtk_file_chooser_dialog_new("Import model",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);auto*filter=gtk_file_filter_new();gtk_file_filter_set_name(filter,"glTF binary (*.glb)");gtk_file_filter_add_pattern(filter,"*.glb");gtk_file_filter_add_pattern(filter,"*.GLB");gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser),filter);std::string path;if(gtk_dialog_run(GTK_DIALOG(chooser))==GTK_RESPONSE_ACCEPT){auto*v=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));path=v;g_free(v);}gtk_widget_destroy(chooser);if(path.empty())return;
+        auto*chooser=gtk_file_chooser_dialog_new("Import model",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);auto*filter=gtk_file_filter_new();gtk_file_filter_set_name(filter,"glTF binary (*.glb)");gtk_file_filter_add_pattern(filter,"*.glb");gtk_file_filter_add_pattern(filter,"*.GLB");gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser),filter);std::string path;if(gtk_dialog_run(GTK_DIALOG(chooser))==GTK_RESPONSE_ACCEPT)path=chosenPath(chooser);gtk_widget_destroy(chooser);if(path.empty())return;
         ModelImportDialog importer(stock_,fs::u8path(path));auto output=importer.run(GTK_WINDOW(dialog_));if(output.empty())return;
         AttachmentEditor check(stock_,output);requestedAction=1;requestedPath=output.u8string();restartRequested=true;unsaved_=false;gtk_dialog_response(GTK_DIALOG(dialog_),100);
     }
     void openSource(int action){
-        std::string path;if(action!=3){auto *chooser=gtk_file_chooser_dialog_new(action==0?"Open game folder":action==1?"Import mod folder":"Import mod ZIP",GTK_WINDOW(dialog_),action==2?GTK_FILE_CHOOSER_ACTION_OPEN:GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);if(gtk_dialog_run(GTK_DIALOG(chooser))==GTK_RESPONSE_ACCEPT){auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));path=value;g_free(value);}gtk_widget_destroy(chooser);if(path.empty())return;}
+        std::string path;if(action!=3){auto *chooser=gtk_file_chooser_dialog_new(action==0?"Open game folder":action==1?"Import mod folder":"Import mod ZIP",GTK_WINDOW(dialog_),action==2?GTK_FILE_CHOOSER_ACTION_OPEN:GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);if(gtk_dialog_run(GTK_DIALOG(chooser))==GTK_RESPONSE_ACCEPT)path=chosenPath(chooser);gtk_widget_destroy(chooser);if(path.empty())return;}
         // Validate before replacing the working session.
         if(action==0){Archive archive((fs::u8path(path)/"vfs.zip").u8string());AttachmentEditor check(archive,{});}
         else {AttachmentEditor check(stock_,action==3?fs::path{}:fs::u8path(path));}
@@ -514,7 +515,7 @@ class AttachmentEditor {
         require(mod_.unresolvedOrigins().empty(),"Choose the missing stock donors in Legacy car migration before exporting");
         auto *d=gtk_file_chooser_dialog_new("Export mod",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_SAVE,"Cancel",GTK_RESPONSE_CANCEL,"Export",GTK_RESPONSE_ACCEPT,nullptr);
         gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d),"customs-adjusted-mod");
-        std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT){auto *p=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));path=p;g_free(p);}gtk_widget_destroy(d);if(path.empty())return;
+        std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT)path=chosenPath(d);gtk_widget_destroy(d);if(path.empty())return;
         auto files=extraFiles();
         if(files.empty()&&std::none_of(mod_.files.begin(),mod_.files.end(),[](const auto&f){return lower(f.first).rfind("assets/",0)==0;})){
             markEdited();files["assets/graphics/vehicles/"+currentCar_+"/nodes.bdae"]=mod_.cars.at(currentCar_)->bytes();
@@ -549,7 +550,7 @@ class AttachmentEditor {
         auto *d=gtk_file_chooser_dialog_new(title,GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_SAVE,"Cancel",GTK_RESPONSE_CANCEL,"Save",GTK_RESPONSE_ACCEPT,nullptr);
         if(!save){gtk_widget_destroy(d);d=gtk_file_chooser_dialog_new(title,GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,"Import",GTK_RESPONSE_ACCEPT,nullptr);}
         else{gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d),true);if(suggested)gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d),suggested);}
-        std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT){auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));path=value;g_free(value);}gtk_widget_destroy(d);return path;
+        std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT)path=chosenPath(d);gtk_widget_destroy(d);return path;
     }
     void materialPNG(bool save,const fs::path &chosen={}){
         auto target=materialTarget();auto atlas=materialAtlasTextures();auto found=std::find_if(atlas.begin(),atlas.end(),[&](const Texture &texture){return texture.name==target.texture;});require(found!=atlas.end(),"Material texture is missing from the car atlas");
