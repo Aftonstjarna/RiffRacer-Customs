@@ -17,7 +17,7 @@ class AttachmentEditor {
     std::array<GtkWidget*,9> fields_{};bool updating_=false,unsaved_=false;
     std::string currentCar_;size_t selected_=0,paintIndex_=0;
     GtkWidget *exportMode_{},*exportButton_{},*migrationInfo_{};
-    std::unique_ptr<update::UpdatePanel> updates_{};
+    std::unique_ptr<update::UpdatePanel> updates_{};guint focusIdle_=0;
     std::map<std::string,GtkWidget*> migrationDonors_,fallbackCars_;
     bool legacyOrigin_=false;
     void refreshMigration(){
@@ -249,7 +249,7 @@ class AttachmentEditor {
         if(placement_==placement)return;
         finish(true);placement_=placement;
         if(previewHint_)gtk_label_set_text(GTK_LABEL(previewHint_),placement_?"Drag marker • G move • R rotate • S scale • X/Y/Z constrain\nSpace: snap • Ctrl+Space: conform • Ctrl+Shift+Z: reset\nMiddle-drag: pan • Wheel: zoom • Right-drag: orbit/elevation\nShift: fine • Enter: apply • ~: cancel/reset view • Ctrl+Z: undo attachment":"Paint + livery preview • Approximate lighting\nMiddle-drag: pan • Wheel: zoom • Right-drag: orbit/elevation\nUse the HUD tab for placement controls.");
-        if(placement_){g_idle_add(+[](gpointer w)->gboolean{gtk_widget_grab_focus(GTK_WIDGET(w));return G_SOURCE_REMOVE;},canvas_);}
+        if(placement_&&canvas_){if(focusIdle_)g_source_remove(focusIdle_);focusIdle_=g_idle_add(+[](gpointer p)->gboolean{auto&a=*static_cast<AttachmentEditor*>(p);a.focusIdle_=0;if(a.canvas_)gtk_widget_grab_focus(a.canvas_);return G_SOURCE_REMOVE;},this);}
         if(canvas_){gtk_widget_queue_draw(canvas_);}
     }
     GtkWidget *viewMode_{},*addDecalButton_{};int view_=0;
@@ -468,6 +468,7 @@ class AttachmentEditor {
     std::string key()const{return currentCar_+"/"+std::to_string(selected_);}
     void message(const std::string &s){gtk_label_set_text(GTK_LABEL(status_),s.c_str());}
     template<class F> void guard(F fn){try{fn();}catch(const std::exception &e){showErrorDialog(GTK_WINDOW(dialog_),e.what());}}
+    template<class F> void statusGuard(F fn){try{fn();}catch(const std::exception &e){message(e.what());}}
     void refreshNodes(){nodes_=decodeModel(mod_.cars.at(currentCar_)->bytes());gtk_widget_queue_draw(canvas_);}
     void selectNode(){
         finish(true);
@@ -577,6 +578,7 @@ class AttachmentEditor {
     }
 public:
     bool restartRequested=false;int requestedAction=-1;std::string requestedPath;int windowWidth=1100,windowHeight=760;bool maximized=false;
+    ~AttachmentEditor(){if(focusIdle_)g_source_remove(focusIdle_);}
     AttachmentEditor(const Archive &stock,const fs::path &path):stock_(stock),mod_(path,&stock){legacyOrigin_=!path.empty()&&std::none_of(mod_.files.begin(),mod_.files.end(),[](const auto&f){return lower(f.first)=="origin.txt";});labels_=displayNamesFrom([&](const std::string &name){return mod_.assetBytes(name,stock_);});applyCarNameAliases();loadNameLocalePolicy();appearance_=std::make_unique<ModAppearance>(mod_,stock_,labels_);colors_=appearance_->colors.get();unlocks_=std::make_unique<UnlockConfig>(mod_,stock_);refreshPreviewColors();}
     void finishUpdate(){
         unsaved_=false;
@@ -663,7 +665,7 @@ public:
         gtk_widget_set_tooltip_text(canvas_,"Click a marker to select and drag. Click the preview before using shortcuts.");
         g_signal_connect(canvas_,"button-press-event",G_CALLBACK(+[](GtkWidget*,GdkEventButton *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);bool handled=false;a.guard([&]{handled=a.press(e);});return handled;}),this);
         g_signal_connect(canvas_,"button-release-event",G_CALLBACK(+[](GtkWidget*,GdkEventButton *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);if(e->button==a.cameraDrag_){a.cameraDrag_=0;return TRUE;}if(e->button==1&&a.dragging_){a.finish(false);return TRUE;}return FALSE;}),this);
-        g_signal_connect(canvas_,"motion-notify-event",G_CALLBACK(+[](GtkWidget*,GdkEventMotion *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{a.motion(e->x,e->y,e->state&GDK_SHIFT_MASK);});return TRUE;}),this);
+        g_signal_connect(canvas_,"motion-notify-event",G_CALLBACK(+[](GtkWidget*,GdkEventMotion *e,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);a.statusGuard([&]{a.motion(e->x,e->y,e->state&GDK_SHIFT_MASK);});return TRUE;}),this);
         g_signal_connect(dialog_,"key-press-event",G_CALLBACK(+[](GtkWidget*,GdkEventKey *e,gpointer p)->gboolean{
             if((e->state&GDK_CONTROL_MASK)&&!(e->state&GDK_MOD1_MASK)&&gdk_keyval_to_lower(e->keyval)==GDK_KEY_z){auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{if(e->state&GDK_SHIFT_MASK)a.resetAttachment();else a.undo();});return TRUE;}return FALSE;
         }),this);
@@ -684,7 +686,7 @@ public:
         g_signal_connect(paint_,"changed",G_CALLBACK(+[](GtkComboBox *w,gpointer p){auto &a=*static_cast<AttachmentEditor*>(p);auto id=gtk_combo_box_get_active_id(w);if(id)a.guard([&]{a.paintIndex_=std::stoul(id);a.refreshPaint();});}),this);
         g_signal_connect(reset,"clicked",G_CALLBACK(+[](GtkButton*,gpointer p){auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{a.resetAttachment();});}),this);
         g_signal_connect(exportButton,"clicked",G_CALLBACK(+[](GtkButton*,gpointer p){auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{a.exportCopy();});}),this);
-        g_signal_connect(canvas_,"draw",G_CALLBACK(+[](GtkWidget *w,cairo_t *cr,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{a.drawPreview(cr,gtk_widget_get_allocated_width(w),gtk_widget_get_allocated_height(w));});return FALSE;}),this);
+        g_signal_connect(canvas_,"draw",G_CALLBACK(+[](GtkWidget *w,cairo_t *cr,gpointer p)->gboolean{auto &a=*static_cast<AttachmentEditor*>(p);a.statusGuard([&]{a.drawPreview(cr,gtk_widget_get_allocated_width(w),gtk_widget_get_allocated_height(w));});return FALSE;}),this);
         for(const auto &entry:mod_.cars){auto label=localized(labels_,"car_"+entry.first);gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(car_),entry.first.c_str(),label.c_str());}
         gtk_combo_box_set_active(GTK_COMBO_BOX(car_),0);
         const std::string prefix="assets/graphics/vehicles/";for(const auto &file:mod_.files){auto path=lower(file.first);if(path.rfind(prefix,0)==0&&path.size()==prefix.size()+3+17&&path.substr(path.size()-17)=="/lod0_livery.bdae"){gtk_combo_box_set_active_id(GTK_COMBO_BOX(car_),path.substr(prefix.size(),3).c_str());break;}}
