@@ -202,18 +202,33 @@ struct TempDirectory {
     bool keep = false;
     TempDirectory() {
         GError *error = nullptr;
+#ifdef _WIN32
         gchar *directory = g_dir_make_tmp("RiffRacer-Customs-update-XXXXXX", &error);
+#else
+        auto cache = fs::u8path(g_get_user_cache_dir());
+        fs::create_directories(cache);
+        auto pattern = (cache / "RiffRacer-Customs-update-XXXXXX").u8string();
+        std::vector<char> name(pattern.begin(), pattern.end());
+        name.push_back(0);
+        gchar *directory = mkdtemp(name.data());
+#endif
         if (!directory) {
             std::string message = error ? error->message : "Cannot create update temporary folder";
             if (error) g_error_free(error);
             throw std::runtime_error(message);
         }
         path = fs::u8path(directory);
+#ifdef _WIN32
         g_free(directory);
+#endif
 #ifndef _WIN32
         std::error_code permission;
         fs::permissions(path, fs::perms::owner_all, fs::perm_options::replace, permission);
-        require(!permission, "Cannot protect update temporary folder: " + permission.message());
+        if (permission) {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+            throw std::runtime_error("Cannot protect update temporary folder: " + permission.message());
+        }
 #endif
     }
     ~TempDirectory() {
@@ -263,26 +278,34 @@ inline void downloadTo(const std::string &url, const fs::path &path, unsigned lo
     require(std::fclose(file) == 0, "Cannot finish writing the download");
 }
 
-inline std::string fileSha256(const fs::path &path) {
-    std::ifstream input(path, std::ios::binary);
-    require(bool(input), "Cannot read the downloaded package");
+inline std::string streamSha256(FILE *input) {
+    require(std::fseek(input, 0, SEEK_SET) == 0, "Cannot seek the downloaded package");
     EVP_MD_CTX *context = EVP_MD_CTX_new();
     require(context != nullptr, "Cannot initialize SHA-256");
     std::array<unsigned char, 32> digest{};
     unsigned length = 0;
     bool ok = EVP_DigestInit_ex(context, EVP_sha256(), nullptr) == 1;
     std::array<char, 65536> block{};
-    while (ok && input) {
-        input.read(block.data(), block.size());
-        auto count = input.gcount();
-        if (count > 0) ok = EVP_DigestUpdate(context, block.data(), size_t(count)) == 1;
-    }
-    ok = ok && input.eof() && EVP_DigestFinal_ex(context, digest.data(), &length) == 1 && length == 32;
+    size_t count;
+    while (ok && (count = std::fread(block.data(), 1, block.size(), input)) > 0)
+        ok = EVP_DigestUpdate(context, block.data(), count) == 1;
+    ok = ok && !std::ferror(input) && EVP_DigestFinal_ex(context, digest.data(), &length) == 1 && length == 32;
     EVP_MD_CTX_free(context);
     require(ok, "Cannot hash the downloaded package");
     std::ostringstream out;
     for (auto byte : digest) out << std::hex << std::setw(2) << std::setfill('0') << unsigned(byte);
     return out.str();
+}
+
+inline std::string fileSha256(const fs::path &path) {
+#ifdef _WIN32
+    FILE *file = _wfopen(path.wstring().c_str(), L"rb");
+#else
+    FILE *file = std::fopen(path.c_str(), "rb");
+#endif
+    require(file != nullptr, "Cannot read the downloaded package");
+    try { auto hash = streamSha256(file); std::fclose(file); return hash; }
+    catch (...) { std::fclose(file); throw; }
 }
 
 inline void relaunch(const fs::path &program) {
@@ -438,12 +461,20 @@ try{
             }
         }
         require(source.eof(), "Cannot read the complete downloaded package");
-        require(fsync(descriptor) == 0, "Cannot flush the update package");
         require(fchmod(descriptor, 0755) == 0, "Cannot set update package permissions");
+        require(fsync(descriptor) == 0, "Cannot flush the update package");
+        int duplicate = dup(descriptor);
+        require(duplicate >= 0, "Cannot read the update package");
+        FILE *verified = fdopen(duplicate, "rb");
+        if (!verified) close(duplicate);
+        require(verified != nullptr, "Cannot read the update package");
+        std::string actual;
+        try { actual = streamSha256(verified); std::fclose(verified); }
+        catch (...) { std::fclose(verified); throw; }
+        require(lowerHex(actual) == expected, "The update package changed before installation");
         int closed = close(descriptor);
         descriptor = -1;
         require(closed == 0, "Cannot finish the update package");
-        require(lowerHex(fileSha256(incoming)) == expected, "The update package changed before installation");
         fs::rename(incoming, target, error);
         require(!error, "Cannot replace the running AppImage (" + error.message() +
                             "). Install the update manually.");
@@ -644,20 +675,10 @@ inline void installWorker(std::shared_ptr<State> state) {
 #endif
         setStage(state, Stage::Installed, "Installed " + release.version + ". Riff Racer Customs is restarting.");
     } catch (const std::exception &error) {
-        Stage stage;
-        {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            stage = state->stage;
-        }
         std::string message = error.what();
         std::error_code ignored;
         if (!package.empty()) {
-            if (stage == Stage::Installing && fs::exists(package, ignored)) {
-                if (temporary) temporary->keep = true;
-                message += " The verified package is saved at " + package.u8string() + ".";
-            } else {
-                fs::remove(package, ignored);
-            }
+            fs::remove(package, ignored);
         }
         if (canceled(state)) {
             setStage(state, Stage::Ready, "Update canceled; the installed editor is unchanged.");

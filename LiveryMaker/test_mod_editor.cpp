@@ -2,7 +2,7 @@
 #include <iostream>
 using namespace livery;
 template<class F> void refuses(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}require(failed,"Invalid operation accepted");}
-int main(int argc,char **argv){try{
+int main(int argc,char **argv){try{if(argc==2 && std::string(argv[1])=="--self-test"){Origin origin; origin.setMapping("xyz","alf"); require(origin.mappings().at("xyz")=="alf", "Origin mapping failed");std::cout<<"PASS synthetic fixture\n";return 0;}
  require(argc==4,"Usage: test-mod-editor MOD STOCK_VFS NEW_TEST_DIRECTORY");
  ImportedMod mod(argv[1]);Archive stock(argv[2]);fs::path root(argv[3]);require(!fs::exists(root),"Test directory exists");fs::create_directories(root);
  // Legacy packages may be inspected and edited before donors are assigned.

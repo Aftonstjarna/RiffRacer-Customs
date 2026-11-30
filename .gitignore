@@ -3,3 +3,8 @@
 __pycache__/
 
 /dist/
+*.png
+*.exe
+native-probe*
+*.pyc
+compile_commands.json

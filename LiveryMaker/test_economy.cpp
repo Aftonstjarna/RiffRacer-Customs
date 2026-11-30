@@ -2,7 +2,7 @@
 #include "mod_appearance.hpp"
 #include <iostream>
 using namespace livery;
-int main(int argc,char**argv){try{
+int main(int argc,char**argv){try{if(argc==2 && std::string(argv[1])=="--self-test"){require(UnlockConfig::mode(Json{{"purchaseUnlock",100}})=="shop" && UnlockConfig::mode(Json{{"artistUnlock","artist"}})=="artist", "Unlock mode fixture failed");std::cout<<"PASS synthetic fixture\n";return 0;}
     require(argc==3,"Pass game folder and new output folder");Archive stock((fs::path(argv[1])/"vfs.zip").u8string());ImportedMod mod({},&stock);auto labels=displayNames(stock);ModAppearance paints(mod,stock,labels);UnlockConfig unlocks(mod,stock);
     require(unlocks.files().empty(),"Unedited unlocks exported");require(UnlockConfig::mode(unlocks.get("pl1"))=="artist","Police mode");require(UnlockConfig::mode(unlocks.get("f1r"))=="artist-title","Monaco mode");
     unlocks.set("alf","artist-title",1000,"Custom Artist","Custom Title");unlocks.set("pl1","shop",4321,"ignored","ignored");require(!unlocks.get("pl1").contains("artistUnlock"),"Conflicting music rule retained");
