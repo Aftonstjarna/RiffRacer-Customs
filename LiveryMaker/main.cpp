@@ -43,29 +43,6 @@ static void prepareRuntime() {
 static void prepareRuntime() {}
 #endif
 
-static std::string settingsFile() {
-    return (fs::u8path(g_get_user_config_dir())/"reriff-livery-maker"/"settings.ini").u8string();
-}
-static std::string rememberedFolder() {
-    auto *settings=g_key_file_new();std::string folder;
-    if(g_key_file_load_from_file(settings,settingsFile().c_str(),G_KEY_FILE_NONE,nullptr)) {
-        auto *value=g_key_file_get_string(settings,"Editor","GameFolder",nullptr);
-        if(value){folder=value;g_free(value);}
-    }
-    g_key_file_unref(settings);return folder;
-}
-static void rememberFolder(const std::string &folder) {
-    auto *settings=g_key_file_new();
-    g_key_file_set_string(settings,"Editor","GameFolder",folder.c_str());
-    gsize length=0;auto *data=g_key_file_to_data(settings,&length,nullptr);
-    auto file=settingsFile();GError *error=nullptr;
-    bool ok=g_mkdir_with_parents(fs::u8path(file).parent_path().u8string().c_str(),0700)==0 &&
-        g_file_set_contents(file.c_str(),data,length,&error);
-    std::string message=error?error->message:"Cannot create editor settings directory";
-    if(error)g_error_free(error);
-    g_free(data);g_key_file_unref(settings);
-    require(ok,message);
-}
 struct App {
     GtkWidget *addDecalButton{};
     struct AddedDecal {Target target;Image artwork;};
@@ -469,7 +446,7 @@ int main(int argc,char **argv) {
             std::cout<<"PASS update dialog layout and release notes\n";return 0;
         }
         if(argc>=2 && std::string(argv[1])=="--check-updates") {
-            auto settings=update::readSettings();
+            auto settings=readSettings();
             auto channel=argc>=3?update::channelFromKey(argv[2]):settings.channel;
             auto state=std::make_shared<update::State>();
             update::checkWorker(state,channel,true);

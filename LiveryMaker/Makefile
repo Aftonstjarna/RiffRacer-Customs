@@ -16,7 +16,7 @@ $(OUT)/$(APP)$(EXEEXT): main.cpp core.hpp paint.hpp config_author.hpp economy.hp
 $(OUT)/test-livery$(EXEEXT): test.cpp core.hpp paint.hpp ../NativeLinux/native_assets.hpp ../NativeLinux/native_common.hpp ../NativeLinux/archive.hpp
 	mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) test.cpp -o $@ $(LIBS) $(LDFLAGS)
-test: $(OUT)/test-livery$(EXEEXT) $(OUT)/test-origin$(EXEEXT) $(OUT)/test-model-import$(EXEEXT) $(OUT)/test-car-hud$(EXEEXT) $(OUT)/test-surface-snap$(EXEEXT) $(OUT)/test-update$(EXEEXT) $(OUT)/test-texture$(EXEEXT) $(OUT)/test-decimate$(EXEEXT)
+test: $(OUT)/test-livery$(EXEEXT) $(OUT)/test-origin$(EXEEXT) $(OUT)/test-model-import$(EXEEXT) $(OUT)/test-car-hud$(EXEEXT) $(OUT)/test-surface-snap$(EXEEXT) $(OUT)/test-update$(EXEEXT) $(OUT)/test-texture$(EXEEXT) $(OUT)/test-decimate$(EXEEXT) $(OUT)/test-settings$(EXEEXT)
 	$(OUT)/test-livery$(EXEEXT)
 	$(OUT)/test-origin$(EXEEXT)
 	$(OUT)/test-model-import$(EXEEXT)
@@ -25,6 +25,7 @@ test: $(OUT)/test-livery$(EXEEXT) $(OUT)/test-origin$(EXEEXT) $(OUT)/test-model-
 	$(OUT)/test-update$(EXEEXT)
 	$(OUT)/test-texture$(EXEEXT)
 	$(OUT)/test-decimate$(EXEEXT)
+	$(OUT)/test-settings$(EXEEXT)
 .PHONY: all test
 
 $(OUT)/test-mod-editor$(EXEEXT): test_mod_editor.cpp mod_editor.hpp core.hpp paint.hpp ../NativeLinux/native_assets.hpp
@@ -70,3 +71,7 @@ $(OUT)/test-texture$(EXEEXT): test_texture.cpp texture_encode.hpp core.hpp ../Na
 $(OUT)/test-decimate$(EXEEXT): test_decimate.cpp decimate.hpp
 	mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) test_decimate.cpp -o $@ $(LDFLAGS)
+
+$(OUT)/test-settings$(EXEEXT): test_settings.cpp settings.hpp update_channel.hpp core.hpp
+	mkdir -p $(OUT)
+	$(CXX) $(CXXFLAGS) test_settings.cpp -o $@ $(LIBS) $$(pkg-config --cflags --libs glib-2.0) $(LDFLAGS)
