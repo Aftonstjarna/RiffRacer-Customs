@@ -20,13 +20,14 @@ inline V closest(V p,const Triangle &t){
 }
 inline double ray(V origin,V direction,const Triangle &t){auto e1=vSub(t.b,t.a),e2=vSub(t.c,t.a),h=vCross(direction,e2);double det=vDot(e1,h);if(std::abs(det)<1e-9)return -1;auto s=vSub(origin,t.a);double u=vDot(s,h)/det;if(u<0||u>1)return -1;auto q=vCross(s,e1);double v=vDot(direction,q)/det;if(v<0||u+v>1)return -1;double d=vDot(e2,q)/det;return d>1e-4?d:-1;}
 inline std::array<double,9> align(const Model &model,const Matrix &base,const std::array<double,9> &values,bool hud,bool conform=false){
+ for(double value:values)require(std::isfinite(value),"Attachment values must be finite");
  std::vector<Triangle> triangles;V center{};size_t count=0;
  for(const auto &node:model.nodes)if(bodyNode(node)&&lower(node.name).find("wheel")==std::string::npos)for(int index:node.meshes){const auto &mesh=model.meshes.at(index);auto materialName=lower(model.materials.at(mesh.material).at("name").get<std::string>());if(materialName.find("interior")!=std::string::npos||materialName.find("tyre")!=std::string::npos||materialName.find("wheel")!=std::string::npos)continue;
  for(size_t i=0;i+2<mesh.indices.size();i+=3){auto a=transform(node.matrix,mesh.positions.at(mesh.indices[i]),true),b=transform(node.matrix,mesh.positions.at(mesh.indices[i+1]),true),c=transform(node.matrix,mesh.positions.at(mesh.indices[i+2]),true);auto normal=vCross(vSub(b,a),vSub(c,a));if(length(normal)<1e-8)continue;triangles.push_back({a,b,c,vUnit(normal)});center=vAdd(center,a);++count;}}
  require(!triangles.empty(),"No body surface available for snapping");center=vMul(center,1./count);V position{F(values[0]),F(values[1]),F(values[2])};
  struct Candidate{double distance;size_t index;V point;};std::vector<Candidate> candidates;
- for(size_t i=0;i<triangles.size();i++){auto point=closest(position,triangles[i]);candidates.push_back({vDot(vSub(point,position),vSub(point,position)),i,point});}
- std::sort(candidates.begin(),candidates.end(),[](auto &a,auto &b){return a.distance<b.distance;});V point{},normal{};bool found=false;
+ for(size_t i=0;i<triangles.size();i++){auto point=closest(position,triangles[i]);auto distance=vDot(vSub(point,position),vSub(point,position));if(!std::isfinite(distance))continue;candidates.push_back({distance,i,point});}
+ require(!candidates.empty(),"No finite body surface near the element");std::sort(candidates.begin(),candidates.end(),[](auto &a,auto &b){return a.distance<b.distance;});V point{},normal{};bool found=false;
  for(size_t i=0;i<std::min<size_t>(candidates.size(),256)&&!found;i++){auto c=candidates[i];auto n=triangles[c.index].n;if(vDot(n,vSub(c.point,center))<0)n=vMul(n,-1);
  for(int side=0;side<2&&!found;side++){auto direction=side?vMul(n,-1):n;bool blocked=false;auto origin=vAdd(c.point,vMul(direction,.0005));for(const auto &t:triangles)if(ray(origin,direction,t)>0){blocked=true;break;}if(!blocked){point=c.point;normal=direction;found=true;}}}
  require(found,"No exposed exterior surface nearby; move the element closer to the body");

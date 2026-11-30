@@ -352,13 +352,14 @@ inline std::pair<Bytes,Bytes> archivePair(const std::map<std::string,Bytes> &fil
     struct Node {uint16_t name,next=0xffff,child=0xffff,file=0x3fff;};
     std::vector<File> records;std::vector<Node> nodes;Bytes zip,pool;
     std::map<std::string,uint16_t> paths;std::map<std::string,std::vector<uint16_t>> children;
-    uint32_t crcSum=0,centralOffset=0;
+    uint32_t crcSum=0;uint64_t centralOffset=0;
     for(const auto &item:files) {
         const auto &name=item.first;const auto &data=item.second;
         require(!name.empty() && name==lower(name) && name.size()<512 && name.front()!='/' && name.back()!='/' && name.find('\\')==std::string::npos,"Invalid resource path");
         for(unsigned char c:name)require(c>=32 && c<127,"Resource names must be ASCII");
-        File f{name,uint32_t(crc32(0,data.data(),data.size())),uint32_t(data.size()),uint32_t(zip.size()),centralOffset};
-        require(data.size()<256*1024*1024,"Resource too large");crcSum+=f.crc;centralOffset+=46+name.size();
+        require(zip.size() <= 0xffffffffULL - (30 + name.size() + data.size()),"Archive exceeds 4 GiB");
+        File f{name,uint32_t(crc32(0,data.data(),data.size())),uint32_t(data.size()),uint32_t(zip.size()),uint32_t(centralOffset)};
+        require(data.size()<256*1024*1024,"Resource too large");crcSum+=f.crc;centralOffset+=46+name.size();require(centralOffset<=0xffffffffULL,"Central directory exceeds 4 GiB");
         put32(zip,0x04034b50);put16(zip,20);put16(zip,0);put16(zip,0);put16(zip,0);put16(zip,33);
         put32(zip,f.crc);put32(zip,f.size);put32(zip,f.size);put16(zip,name.size());put16(zip,0);append(zip,name);zip.insert(zip.end(),data.begin(),data.end());
         std::stringstream stream(name);std::string part,parent;
@@ -378,7 +379,7 @@ inline std::pair<Bytes,Bytes> archivePair(const std::map<std::string,Bytes> &fil
         const auto &list=entry.second;if(!entry.first.empty())nodes[paths.at(entry.first)].child=list.front();
         for(size_t i=1;i<list.size();i++)nodes[list[i-1]].next=list[i];
     }
-    uint32_t central=zip.size();
+    require(zip.size()<=0xffffffffULL,"Archive exceeds 4 GiB");uint32_t central=uint32_t(zip.size());
     for(const auto &f:records) {
         put32(zip,0x02014b50);put16(zip,20);put16(zip,20);put16(zip,0);put16(zip,0);put16(zip,0);put16(zip,33);put32(zip,f.crc);put32(zip,f.size);put32(zip,f.size);put16(zip,f.name.size());put16(zip,0);put16(zip,0);put16(zip,0);put16(zip,0);put32(zip,0);put32(zip,f.local);append(zip,f.name);
     }
@@ -608,15 +609,15 @@ inline Json publishMod(const std::map<std::string,Bytes> &files,Json metadata,co
         for(const auto &conflict:conflicts(dest.parent_path(),dest,entry.first))metadata["sibling_resource_conflicts"].push_back(conflict);
     }
     fs::create_directories(dest.parent_path());auto stage=dest;stage+=".staging-"+std::to_string(processId());auto backup=dest;backup+=".previous-"+std::to_string(processId());
-    require(!fs::exists(stage) && !fs::exists(backup),"Staging path already exists");require(fs::create_directory(stage),"Cannot create staging folder");
+    require(!fs::exists(stage) && !fs::exists(backup) && !isOutputLink(stage) && !isOutputLink(backup),"Staging path already exists");require(fs::create_directory(stage),"Cannot create staging folder");
     bool moved=false;
     try {
         for(const auto &entry:assets){auto path=stage/"assets"/fs::u8path(entry.first);fs::create_directories(path.parent_path());write(path,entry.second);}
         if(includeOrigin){write(stage/"origin.txt",origins);metadata["origin_sha256"]=sha(origins);}
         save(stage/"livery-maker.json",metadata);verifyOwnedMod(stage);
         if(fs::exists(dest)) {fs::rename(dest,backup);moved=true;}
-        fs::rename(stage,dest);if(moved)fs::remove_all(backup);
-    } catch(...) { if(moved && !fs::exists(dest))fs::rename(backup,dest);fs::remove_all(stage);throw; }
+        fs::rename(stage,dest);if(moved){std::error_code ignored;fs::remove_all(backup,ignored);}
+    } catch(...) { std::error_code ignored;if(moved && !fs::exists(dest,ignored))fs::rename(backup,dest,ignored);fs::remove_all(stage,ignored);throw; }
     return metadata;
 }
 inline Json publishMod(const std::map<std::string,Bytes> &files,Json metadata,const fs::path &destination,const Origin &origin) {auto completed=origin;completed.complete(files);return publishMod(files,std::move(metadata),destination,&completed.bytes());}
@@ -635,14 +636,14 @@ inline Json publishPaintMod(const std::map<std::string,Bytes> &files,Json metada
     metadata["resources"]=Json::array();metadata["sibling_resource_conflicts"]=Json::array();
     for(const auto &entry:assets){metadata["resources"].push_back({{"path",entry.first},{"sha256",sha(entry.second)}});for(const auto &conflict:conflicts(dest.parent_path(),dest,entry.first))metadata["sibling_resource_conflicts"].push_back(conflict);}
     fs::create_directories(dest.parent_path());auto stage=dest;stage+=".staging-"+std::to_string(processId());auto backup=dest;backup+=".previous-"+std::to_string(processId());
-    require(!fs::exists(stage)&&!fs::exists(backup),"Staging path already exists");require(fs::create_directory(stage),"Cannot create staging folder");
+    require(!fs::exists(stage)&&!fs::exists(backup)&&!isOutputLink(stage)&&!isOutputLink(backup),"Staging path already exists");require(fs::create_directory(stage),"Cannot create staging folder");
     bool moved=false;
     try {
         for(const auto &entry:assets){auto path=stage/"assets"/fs::u8path(entry.first);fs::create_directories(path.parent_path());write(path,entry.second);}
         save(stage/"livery-maker.json",metadata);
         if(fs::exists(dest)){fs::rename(dest,backup);moved=true;}
-        fs::rename(stage,dest);if(moved)fs::remove_all(backup);
-    } catch(...) { if(moved&&!fs::exists(dest))fs::rename(backup,dest);fs::remove_all(stage);throw; }
+        fs::rename(stage,dest);if(moved){std::error_code ignored;fs::remove_all(backup,ignored);}
+    } catch(...) { std::error_code ignored;if(moved&&!fs::exists(dest,ignored))fs::rename(backup,dest,ignored);fs::remove_all(stage,ignored);throw; }
     return metadata;
 }
 inline Bytes editedBatch(const Target &t,const Image *image) {

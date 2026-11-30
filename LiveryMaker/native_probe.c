@@ -23,7 +23,11 @@ static int verify_bytes(BYTE *base,const char *path,const void *expected,unsigne
 int main(int argc,char **argv){
  CHECK(argc==4||argc==5||argc==6);WCHAR exe[MAX_PATH],folder[MAX_PATH];CHECK(MultiByteToWideChar(CP_UTF8,0,argv[1],-1,exe,MAX_PATH));CHECK(supported_file(exe));CHECK(MultiByteToWideChar(CP_UTF8,0,argv[2],-1,folder,MAX_PATH));
     BYTE *base=(BYTE *)LoadLibraryExW(exe,NULL,DONT_RESOLVE_DLL_REFERENCES);CHECK(base);
-    IMAGE_NT_HEADERS32 *nt=(void *)(base+((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_DOS_HEADER *dos=(void *)base;CHECK(dos->e_magic==IMAGE_DOS_SIGNATURE);
+    CHECK(dos->e_lfanew>0 && dos->e_lfanew<0x1000);
+    IMAGE_NT_HEADERS32 *nt=(void *)(base+dos->e_lfanew);
+    CHECK(nt->Signature==IMAGE_NT_SIGNATURE);CHECK(nt->FileHeader.SizeOfOptionalHeader>=sizeof(IMAGE_OPTIONAL_HEADER32));
+    CHECK(nt->OptionalHeader.SizeOfImage>0x2000);
     /* Wine maps an EXE without relocating its native code in this mode.
        Relocate this private test mapping only; never change the source file. */
     DWORD delta=(DWORD)(uintptr_t)base-nt->OptionalHeader.ImageBase;
@@ -59,9 +63,9 @@ int main(int argc,char **argv){
         }
     }
 
- WCHAR fake_exe[MAX_PATH];wcscpy(fake_exe,folder);size_t len=wcslen(fake_exe);CHECK(len>5);fake_exe[len-5]=0;wcscat(fake_exe,L"Game.exe");
+ WCHAR fake_exe[MAX_PATH];size_t len=wcslen(folder);CHECK(len>5 && len+9<=MAX_PATH);wcscpy(fake_exe,folder);fake_exe[len-5]=0;wcscat(fake_exe,L"Game.exe");
  BYTE manager[0x100]={0};*(unsigned *)(manager+0x44)=7;
- BYTE *original_record=((void *(__cdecl *)(size_t))(void *)GetProcAddress(GetModuleHandleA("msvcr120.dll"),"malloc"))(20);CHECK(original_record);*(BYTE **)(manager+0x48)=original_record;*(BYTE **)(manager+0x4c)=original_record;*(BYTE **)(manager+0x50)=original_record;
+ HMODULE runtime=GetModuleHandleA("msvcr120.dll");CHECK(runtime);BYTE *original_record=((void *(__cdecl *)(size_t))(void *)GetProcAddress(runtime,"malloc"))(20);CHECK(original_record);*(BYTE **)(manager+0x48)=original_record;*(BYTE **)(manager+0x4c)=original_record;*(BYTE **)(manager+0x50)=original_record;
  /* A non-null empty native vector models the initialized manager and exercises
     the late-start path without opening any installed game archive. */
  *(BYTE **)(base+0x7fcd2c)=manager;

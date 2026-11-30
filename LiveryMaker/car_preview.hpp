@@ -12,6 +12,7 @@ struct PreviewProjection {
         return {cx+x*scale,cy-y*scale};
     }
     V screenDelta(double x,double y) const {
+        require(scale>1e-12,"Preview projection has no scale");
         return {F((std::cos(yaw)*x-std::sin(pitch)*std::sin(yaw)*y)/scale),
                 F(-std::cos(pitch)*y/scale),
                 F((std::sin(yaw)*x+std::sin(pitch)*std::cos(yaw)*y)/scale)};
@@ -29,6 +30,7 @@ struct PreviewHit {
 inline PreviewProjection cameraProjection(const Model &model,int width,int height,double yaw,double pitch,double zoom,double panX,double panY){
     double minx=1e30,maxx=-1e30,miny=1e30,maxy=-1e30;
     for(const auto &node:model.nodes)if(bodyNode(node))for(int index:node.meshes)for(auto vertex:model.meshes.at(index).positions){auto v=transform(node.matrix,vertex,true);double x=F(std::cos(yaw)*v.x+std::sin(yaw)*v.z),z=-std::sin(yaw)*v.x+std::cos(yaw)*v.z,y=F(std::cos(pitch)*v.y-std::sin(pitch)*z);minx=std::min(minx,x);maxx=std::max(maxx,x);miny=std::min(miny,y);maxy=std::max(maxy,y);}
+    require(maxx>minx && maxy>miny,"Preview model has no body bounds");
     double reduction=std::min({1.,1000./width,800./height});int w=std::max(1,int(std::lround(width*reduction))),h=std::max(1,int(std::lround(height*reduction)));double display=std::min(double(width)/w,double(height)/h);
     double scale=std::min(w*.82/std::max(.01,maxx-minx),h*.78/std::max(.01,maxy-miny))*zoom*display;
     return {scale,width*.5+panX-(minx+maxx)*.5*scale,height*.5+panY+(miny+maxy)*.5*scale,yaw,pitch};
@@ -57,6 +59,7 @@ inline void drawCar(cairo_t *cr,const Model &model,const PaintConfig &paint,
         bool wheel=name.find("wheel")!=std::string::npos || name.find("alloy")!=std::string::npos;
         auto base=material(mat)["pbrMetallicRoughness"]["baseColorFactor"].get<std::array<float,4>>();
         size_t first=points.size();
+        require(mesh.normals.size()==mesh.positions.size() && mesh.uv.size()==mesh.positions.size(),"Preview mesh attribute count mismatch");
         for(size_t i=0;i<mesh.positions.size();i++) {
             auto p=rotate(transform(node.matrix,mesh.positions[i],true));
             auto n=rotate(transform(node.matrix,mesh.normals[i]));double len=std::max(1e-9,length(n));
@@ -70,7 +73,7 @@ inline void drawCar(cairo_t *cr,const Model &model,const PaintConfig &paint,
             }
             points.push_back({p.x,p.y,p.z,color,mesh.uv.at(i)[0],mesh.uv.at(i)[1],.4+.6*light,body && !wheel});
         }
-        for(size_t i=0;i+2<mesh.indices.size();i+=3)faces.push_back({first+mesh.indices[i],first+mesh.indices[i+1],first+mesh.indices[i+2]});
+        for(size_t i=0;i+2<mesh.indices.size();i+=3){for(int j=0;j<3;j++)require(mesh.indices[i+j]<mesh.positions.size(),"Preview index outside vertices");faces.push_back({first+mesh.indices[i],first+mesh.indices[i+1],first+mesh.indices[i+2]});}
     }
     if(points.empty())return;
     double minx=points[0].x,maxx=minx,miny=points[0].y,maxy=miny;

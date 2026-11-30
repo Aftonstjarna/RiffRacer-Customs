@@ -35,7 +35,8 @@ inline Frame orientation(Vec3 forward,Vec3 upHint) {
 // The expanded accumulation order matches the original scalar SSE operations.
 // Compile without floating-point contraction/reassociation for reference parity.
 inline Vec3 evaluate(const Vec3* points,size_t count,float t,bool tangent=false) {
-    if(count<4 || !std::isfinite(t)) throw std::invalid_argument("Spline needs four points and a finite parameter");
+    if(!points) throw std::invalid_argument("Spline needs a point array");
+    if(count<4 || count>(size_t(1)<<24)+3 || !std::isfinite(t)) throw std::invalid_argument("Spline needs four points and a finite parameter within the exact float range");
     if(t<=1) {
         Vec3 delta=sub(points[1],points[0]);
         return tangent?delta:add(scale(delta,t),points[0]);

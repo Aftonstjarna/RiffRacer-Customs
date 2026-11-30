@@ -25,9 +25,10 @@ template<class Load> std::map<std::string,Bytes> renamedStrings(Load load,const 
     (void)addCarTokens;
     if(changes.empty())return {};
     auto tokens=load("strings/tokens.dat");require(u32(tokens,0)==3&&u32(tokens,4)==2,"Unsupported tokens");auto count=u32(tokens,8);require(count>0&&count<=32,"Invalid groups");size_t at=12;
-    std::vector<std::string> groups;std::vector<uint32_t> counts,caps,used(count,0);std::map<uint32_t,std::map<uint32_t,std::string>> edits;std::set<std::string> found;
+    std::vector<std::string> groups;std::vector<uint32_t> counts,caps,used(count,0);
+    auto validGroup=[](const std::string &name){return !name.empty()&&name.size()<100&&std::all_of(name.begin(),name.end(),[](unsigned char c){return (c>='A'&&c<='Z')||(c>='a'&&c<='z');});};std::map<uint32_t,std::map<uint32_t,std::string>> edits;std::set<std::string> found;
     struct Token{uint32_t group,oldIndex,newIndex;std::string name;};std::vector<Token> list;std::map<std::string,std::pair<uint32_t,uint32_t>> positions;
-    for(uint32_t i=0;i<count;i++){auto length=u32(tokens,at),entries=u32(tokens,at+4),capacity=u32(tokens,at+8);at+=12;require(length>0&&length<100&&entries<100000&&at+length<=tokens.size(),"Invalid group descriptor");groups.emplace_back(tokens.begin()+at,tokens.begin()+at+length);counts.push_back(entries);caps.push_back(capacity);at+=length;}
+    for(uint32_t i=0;i<count;i++){auto length=u32(tokens,at),entries=u32(tokens,at+4),capacity=u32(tokens,at+8);at+=12;require(length>0&&length<100&&entries<100000&&at+length<=tokens.size(),"Invalid group descriptor");groups.emplace_back(tokens.begin()+at,tokens.begin()+at+length);require(validGroup(groups.back()),"Invalid localization group name");counts.push_back(entries);caps.push_back(capacity);at+=length;}
     at+=1024;require(at<=tokens.size(),"Missing token table");
     while(at<tokens.size()){auto group=tokens[at++];require(group<count&&used[group]<counts[group],"Invalid token index");size_t zero=at;while(zero<tokens.size()&&tokens[zero])zero++;require(zero<tokens.size(),"Truncated token name");auto token=lower(std::string(tokens.begin()+at,tokens.begin()+zero));at=zero+1;list.push_back({group,used[group],0,token});positions[token]={group,used[group]};++used[group];}
     for(uint32_t i=0;i<count;i++)require(used[i]==counts[i],"Token count mismatch");

@@ -7,11 +7,11 @@ inline int roleFromName(const std::string &name){
     throw std::runtime_error("Unknown template part role: "+name);
 }
 inline CarTemplate loadCarTemplate(const fs::path &folder){
-    CarTemplate result;result.manifest=loadJson(folder/"car-template.json");
+    auto root=safePath(fs::absolute(folder));CarTemplate result;result.manifest=loadJson(root/"car-template.json");
     require(result.manifest.value("format","")=="reriff-car-template-v1","Unsupported car template");
     for(const auto &entry:result.manifest.value("resources",Json::array())){
         auto path=entry.at("path").get<std::string>();resourcePath(path);
-        auto file=folder/"assets"/fs::u8path(path);require(fs::is_regular_file(file),"Template resource is missing: "+path);
+        auto file=root/"assets"/fs::u8path(path);require(!isOutputLink(file)&&fs::is_regular_file(file)&&fs::file_size(file)<=256*1024*1024,"Template resource is missing or invalid: "+path);
         auto data=read(file.u8string());require(sha(data)==entry.at("sha256").get<std::string>(),"Template resource changed: "+path);
         result.assets[path]=std::move(data);
     }
@@ -19,10 +19,13 @@ inline CarTemplate loadCarTemplate(const fs::path &folder){
 }
 inline void writeCarTemplate(const fs::path &folder,Json manifest,std::map<std::string,Bytes> assets){
     auto dest=safePath(fs::absolute(folder));require(!fs::exists(dest),"Choose a new folder for the car template");
+    auto stage=dest;stage+=".staging-"+std::to_string(processId());require(!fs::exists(stage)&&!isOutputLink(stage),"Template staging path exists");
     normalizeAssetKeys(assets,false);manifest["format"]="reriff-car-template-v1";manifest["resources"]=Json::array();
-    fs::create_directories(dest/"assets");
-    for(auto &entry:assets){resourcePath(entry.first);auto path=dest/"assets"/fs::u8path(entry.first);fs::create_directories(path.parent_path());write(path,entry.second);manifest["resources"].push_back({{"path",entry.first},{"sha256",sha(entry.second)}});}
-    save(dest/"car-template.json",manifest);
+    try{
+        fs::create_directories(stage/"assets");
+        for(auto &entry:assets){resourcePath(entry.first);auto path=stage/"assets"/fs::u8path(entry.first);fs::create_directories(path.parent_path());write(path,entry.second);manifest["resources"].push_back({{"path",entry.first},{"sha256",sha(entry.second)}});}
+        save(stage/"car-template.json",manifest);fs::rename(stage,dest);
+    }catch(...){std::error_code ignored;fs::remove_all(stage,ignored);throw;}
 }
 inline void rebuildFromTemplate(const Archive &stock,const CarTemplate &tpl,const fs::path &glb,const fs::path &destination,importer::Options::Quality quality){
     require(tpl.manifest.contains("import_recipe")&&tpl.manifest.at("import_recipe").is_object(),"This car template has no import recipe");
