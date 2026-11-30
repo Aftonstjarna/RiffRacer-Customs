@@ -18,7 +18,7 @@ int main() {
         auto file = fs::u8path(settingsPath());
         fs::create_directories(file.parent_path());
         const char *initial = "[Update]\nChannel=beta\nCheckAtStartup=false\nLastCheck=123\n\n[Editor]\nGameFolder=/old\n";
-        require(g_file_set_contents(file.c_str(), initial, -1, nullptr) != 0, "Cannot write test settings");
+        require(g_file_set_contents(file.u8string().c_str(), initial, -1, nullptr) != 0, "Cannot write test settings");
 
         auto before = readSettings();
         require(before.channel == Channel::Beta && !before.checkAtStartup && before.lastCheck == 123,
