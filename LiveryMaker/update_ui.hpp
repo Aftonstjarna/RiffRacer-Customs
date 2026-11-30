@@ -6,6 +6,8 @@
 #include "settings.hpp"
 #include <gtk/gtk.h>
 #include <curl/curl.h>
+#include <curl/urlapi.h>
+#include <algorithm>
 #include <atomic>
 #include <ctime>
 #include <functional>
@@ -14,6 +16,8 @@
 #include <thread>
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace livery {
@@ -33,8 +37,56 @@ struct Transfer {
     std::function<void(unsigned long long, unsigned long long)> progress;
     const char *accept = nullptr;
     long status = 0;
+    long timeoutSeconds = 60;
+    bool discardBody = false;
     char error[CURL_ERROR_SIZE] = {0};
 };
+
+inline bool githubHost(const std::string &url) {
+    CURLU *handle = curl_url();
+    if (!handle) return false;
+    bool ok = curl_url_set(handle, CURLUPART_URL, url.c_str(), 0) == CURLUE_OK;
+    char *scheme = nullptr, *host = nullptr, *port = nullptr, *user = nullptr;
+    if (ok) ok = curl_url_get(handle, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
+                 std::string(scheme) == "https";
+    if (ok) ok = curl_url_get(handle, CURLUPART_HOST, &host, 0) == CURLUE_OK;
+    if (ok) {
+        auto portCode = curl_url_get(handle, CURLUPART_PORT, &port, 0);
+        ok = portCode == CURLUE_NO_PORT || (portCode == CURLUE_OK && std::string(port) == "443");
+    }
+    if (ok) {
+        auto userCode = curl_url_get(handle, CURLUPART_USER, &user, 0);
+        ok = userCode == CURLUE_NO_USER;
+    }
+    auto endsWith = [](const std::string &value, const std::string &suffix) {
+        return value.size() >= suffix.size() &&
+               value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    auto name = host ? lower(std::string(host)) : std::string();
+    bool allowed = ok && (name == "github.com" || endsWith(name, ".github.com") ||
+                          name == "githubusercontent.com" || endsWith(name, ".githubusercontent.com"));
+    curl_free(scheme);
+    curl_free(host);
+    curl_free(port);
+    curl_free(user);
+    curl_url_cleanup(handle);
+    return allowed;
+}
+
+inline size_t transferHeader(char *data, size_t size, size_t count, void *user) {
+    auto &transfer = *static_cast<Transfer *>(user);
+    size_t bytes = size * count;
+    std::string line(data, bytes);
+    if (line.rfind("HTTP/", 0) == 0) {
+        auto space = line.find(' ');
+        int code = 0;
+        if (space != std::string::npos)
+            for (size_t i = space + 1; i < line.size() && std::isdigit(static_cast<unsigned char>(line[i])); i++)
+                code = code * 10 + (line[i] - '0');
+        transfer.discardBody = code >= 300 && code < 400;
+    }
+    return bytes;
+}
 
 inline size_t transferWrite(char *data, size_t size, size_t count, void *user) {
     auto &transfer = *static_cast<Transfer *>(user);
@@ -43,6 +95,10 @@ inline size_t transferWrite(char *data, size_t size, size_t count, void *user) {
     if (bytes > transfer.maximum - transfer.received) {
         std::snprintf(transfer.error, sizeof(transfer.error), "The download exceeds the allowed size");
         return 0;
+    }
+    if (transfer.discardBody) {
+        transfer.received += bytes;
+        return bytes;
     }
     if (transfer.file) {
         if (std::fwrite(data, 1, bytes, transfer.file) != bytes) {
@@ -65,42 +121,67 @@ inline int transferProgress(void *user, curl_off_t total, curl_off_t now, curl_o
 
 inline void request(const std::string &url, Transfer &transfer) {
     ensureCurl();
-    CURL *curl = curl_easy_init();
-    require(curl != nullptr, "Cannot initialize the network client");
-    auto agent = std::string("RiffRacer-Customs/") + CUSTOMS_VERSION;
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, agent.c_str());
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+    std::string current = url;
+    for (int redirects = 0; redirects <= 5; redirects++) {
+        require(githubHost(current), "The update server redirected to an unapproved host");
+        CURL *curl = curl_easy_init();
+        require(curl != nullptr, "Cannot initialize the network client");
+        auto agent = std::string("RiffRacer-Customs/") + CUSTOMS_VERSION;
+        transfer.status = 0;
+        transfer.error[0] = 0;
+        transfer.discardBody = false;
+        curl_easy_setopt(curl, CURLOPT_URL, current.c_str());
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, agent.c_str());
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 0L);
 #if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
+        curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
 #else
-    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
-    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+        curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
 #endif
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
-    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)transfer.maximum);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, transferWrite);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &transfer);
-    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, transferProgress);
-    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &transfer);
-    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, transfer.error);
-    curl_slist *headers = nullptr;
-    if (transfer.accept) headers = curl_slist_append(headers, (std::string("Accept: ") + transfer.accept).c_str());
-    if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-    CURLcode result = curl_easy_perform(curl);
-    if (result == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &transfer.status);
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
-    if (transfer.cancel && transfer.cancel->load()) throw std::runtime_error("The update was canceled");
-    require(result == CURLE_OK, transfer.error[0] ? transfer.error : curl_easy_strerror(result));
-    require(transfer.status >= 200 && transfer.status < 300,
-            "GitHub returned HTTP " + std::to_string(transfer.status));
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, transfer.timeoutSeconds);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+        curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)transfer.maximum);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, transferWrite);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &transfer);
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, transferHeader);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &transfer);
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, transferProgress);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &transfer);
+        curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, transfer.error);
+        curl_slist *headers = nullptr;
+        if (transfer.accept) headers = curl_slist_append(headers, (std::string("Accept: ") + transfer.accept).c_str());
+        if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        CURLcode result = curl_easy_perform(curl);
+        long status = 0;
+        if (result == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+        std::string next;
+        if (result == CURLE_OK && status >= 300 && status < 400) {
+            char *location = nullptr;
+            if (curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &location) == CURLE_OK && location)
+                next = location;
+        }
+        curl_slist_free_all(headers);
+        curl_easy_cleanup(curl);
+        if (transfer.cancel && transfer.cancel->load()) throw std::runtime_error("The update was canceled");
+        require(result == CURLE_OK, transfer.error[0] ? transfer.error : curl_easy_strerror(result));
+        if (!next.empty()) {
+            current = std::move(next);
+            continue;
+        }
+        require(status >= 200 && status < 300,
+                "GitHub returned HTTP " + std::to_string(status));
+        transfer.status = status;
+        return;
+    }
+    require(false, "The update server returned too many redirects");
 }
 
 inline std::string fetchText(const std::string &url, unsigned long long maximum,
@@ -111,15 +192,53 @@ inline std::string fetchText(const std::string &url, unsigned long long maximum,
     transfer.maximum = maximum;
     transfer.cancel = cancel;
     transfer.accept = accept;
+    transfer.timeoutSeconds = 60;
     request(url, transfer);
     return body;
 }
 
+struct TempDirectory {
+    fs::path path;
+    bool keep = false;
+    TempDirectory() {
+        GError *error = nullptr;
+        gchar *directory = g_dir_make_tmp("RiffRacer-Customs-update-XXXXXX", &error);
+        if (!directory) {
+            std::string message = error ? error->message : "Cannot create update temporary folder";
+            if (error) g_error_free(error);
+            throw std::runtime_error(message);
+        }
+        path = fs::u8path(directory);
+        g_free(directory);
+#ifndef _WIN32
+        std::error_code permission;
+        fs::permissions(path, fs::perms::owner_all, fs::perm_options::replace, permission);
+        require(!permission, "Cannot protect update temporary folder: " + permission.message());
+#endif
+    }
+    ~TempDirectory() {
+        if (!keep && !path.empty()) {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    }
+    TempDirectory(const TempDirectory &) = delete;
+    TempDirectory &operator=(const TempDirectory &) = delete;
+};
+
 inline FILE *openFile(const fs::path &path) {
 #ifdef _WIN32
-    return _wfopen(path.wstring().c_str(), L"wb");
+    return _wfopen(path.wstring().c_str(), L"wbx");
 #else
-    return std::fopen(path.c_str(), "wb");
+    int flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    int descriptor = open(path.c_str(), flags, 0600);
+    if (descriptor < 0) return nullptr;
+    FILE *file = fdopen(descriptor, "wb");
+    if (!file) close(descriptor);
+    return file;
 #endif
 }
 
@@ -132,6 +251,7 @@ inline void downloadTo(const std::string &url, const fs::path &path, unsigned lo
     transfer.maximum = maximum;
     transfer.cancel = cancel;
     transfer.progress = progress;
+    transfer.timeoutSeconds = 600;
     try {
         request(url, transfer);
     } catch (...) {
@@ -176,15 +296,6 @@ inline void relaunch(const fs::path &program) {
 }
 
 #if defined(_WIN32)
-inline std::string windowsQuote(const std::string &value) {
-    std::string out = "'";
-    for (char c : value) {
-        if (c == '\'') out += "''";
-        else out += c;
-    }
-    return out + "'";
-}
-
 inline fs::path editorPath() {
     std::vector<wchar_t> buffer(MAX_PATH);
     for (;;) {
@@ -197,90 +308,148 @@ inline fs::path editorPath() {
 }
 #endif
 
-inline void installPackage(const fs::path &package) {
+inline void installPackage(const fs::path &package, const std::string &version) {
 #if defined(_WIN32)
     auto executable = editorPath();
     auto directory = executable.parent_path();
-    auto script = fs::temp_directory_path() /
-                  ("RiffRacer-Customs-update-" + std::to_string(GetCurrentProcessId()) + ".ps1");
+    auto script = package.parent_path() / "update.ps1";
     auto result = (fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "update-result.txt").u8string();
-    std::ofstream helper(script, std::ios::binary);
-    require(bool(helper), "Cannot create the update helper");
-    helper << "\xEF\xBB\xBF";
-    helper << "$ErrorActionPreference='Stop'\n"
-           << "$pidToWait=" << GetCurrentProcessId() << "\n"
-           << "$package=" << windowsQuote(package.u8string()) << "\n"
-           << "$destination=" << windowsQuote(directory.u8string()) << "\n"
-           << "$executable=" << windowsQuote(executable.u8string()) << "\n"
-           << "$version=" << windowsQuote(CUSTOMS_VERSION) << "\n"
-           << "$result=" << windowsQuote(result) << "\n"
-           << "function Write-Result([string]$text){New-Item -ItemType Directory -Force (Split-Path -Parent $result)|Out-Null;Set-Content -LiteralPath $result -Value $text -Encoding UTF8}\n"
-           << "$stage=Join-Path $env:TEMP ('customs-update-'+[guid]::NewGuid().ToString('N'))\n"
-           << "$backup=$destination+'.old-'+$pidToWait\n"
-           << "try{\n"
-           << "  try{Wait-Process -Id $pidToWait -Timeout 120 -ErrorAction Stop}catch{}\n"
-           << "  Expand-Archive -LiteralPath $package -DestinationPath $stage -Force\n"
-           << "  $folders=@(Get-ChildItem -LiteralPath $stage -Directory)\n"
-           << "  if($folders.Count -ne 1){throw 'The update package does not contain exactly one application folder.'}\n"
-           << "  if(Test-Path -LiteralPath $backup){throw 'A previous update left '+$backup+'; remove it and try again.'}\n"
-           << "  Move-Item -LiteralPath $destination -Destination $backup -ErrorAction Stop\n"
-           << "  try{Move-Item -LiteralPath $folders[0].FullName -Destination $destination -ErrorAction Stop}\n"
-           << "  catch{\n"
-           << "    if(Test-Path -LiteralPath $destination){Remove-Item -LiteralPath $destination -Recurse -Force -ErrorAction SilentlyContinue}\n"
-           << "    Move-Item -LiteralPath $backup -Destination $destination -ErrorAction SilentlyContinue\n"
-           << "    throw\n"
-           << "  }\n"
-           << "  Write-Result ('installed '+$version)\n"
-           << "  Start-Process -FilePath $executable -WorkingDirectory $destination\n"
-           << "  Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue\n"
-           << "}catch{\n"
-           << "  Write-Result ('failed '+$_.Exception.Message)\n"
-           << "  try{Start-Process -FilePath $executable -WorkingDirectory $destination}catch{}\n"
-           << "}finally{\n"
-           << "  if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}\n"
-           << "  if(Test-Path -LiteralPath $package){Remove-Item -LiteralPath $package -Force -ErrorAction SilentlyContinue}\n"
-           << "}\n";
-    helper.close();
-    require(bool(helper), "Cannot write the update helper");
+    FILE *helper = openFile(script);
+    require(helper != nullptr, "Cannot create the update helper");
+    const char *helperText = R"PS($ErrorActionPreference='Stop'
+$pidToWait=[int]$env:CUSTOMS_UPDATE_PID
+$package=$env:CUSTOMS_UPDATE_PACKAGE
+$destination=$env:CUSTOMS_UPDATE_DESTINATION
+$executable=$env:CUSTOMS_UPDATE_EXECUTABLE
+$version=$env:CUSTOMS_UPDATE_VERSION
+$result=$env:CUSTOMS_UPDATE_RESULT
+$helper=$MyInvocation.MyCommand.Path
+function Write-Result([string]$text){New-Item -ItemType Directory -Force (Split-Path -Parent $result)|Out-Null;Set-Content -LiteralPath $result -Value $text -Encoding UTF8}
+$stage=Join-Path (Split-Path -Parent $destination) ('customs-update-'+[guid]::NewGuid().ToString('N'))
+$backup=$destination+'.old-'+$pidToWait
+try{
+  try{Wait-Process -Id $pidToWait -Timeout 120 -ErrorAction Stop}catch{}
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip=[System.IO.Compression.ZipFile]::OpenRead($package)
+  try{
+    foreach($entry in $zip.Entries){
+      $name=$entry.FullName.Replace('\','/')
+      if($name.StartsWith('/') -or $name -match '(^|/)\.\.(/|$)'){throw 'The update package contains an unsafe path.'}
+    }
+  }finally{$zip.Dispose()}
+  Expand-Archive -LiteralPath $package -DestinationPath $stage -Force
+  $files=@(Get-ChildItem -LiteralPath $stage -File)
+  $folders=@(Get-ChildItem -LiteralPath $stage -Directory)
+  if($files.Count -ne 0 -or $folders.Count -ne 1){throw 'The update package does not contain exactly one application folder.'}
+  if(Test-Path -LiteralPath $backup){throw 'A previous update left '+$backup+'; remove it and try again.'}
+  Move-Item -LiteralPath $destination -Destination $backup -ErrorAction Stop
+  try{
+    Move-Item -LiteralPath $folders[0].FullName -Destination $destination -ErrorAction Stop
+    if(!(Test-Path -LiteralPath $executable)){throw 'The update package does not contain the application executable.'}
+  }catch{
+    if(Test-Path -LiteralPath $destination){Remove-Item -LiteralPath $destination -Recurse -Force -ErrorAction SilentlyContinue}
+    Move-Item -LiteralPath $backup -Destination $destination -ErrorAction SilentlyContinue
+    throw
+  }
+  try{
+    Start-Process -FilePath $executable -WorkingDirectory $destination -ErrorAction Stop
+  }catch{
+    if(Test-Path -LiteralPath $destination){Remove-Item -LiteralPath $destination -Recurse -Force -ErrorAction SilentlyContinue}
+    Move-Item -LiteralPath $backup -Destination $destination -ErrorAction SilentlyContinue
+    throw
+  }
+  Write-Result ('installed '+$version)
+  Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+}catch{
+  Write-Result ('failed '+$_.Exception.Message)
+  try{Start-Process -FilePath $executable -WorkingDirectory $destination}catch{}
+}finally{
+  if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}
+  if(Test-Path -LiteralPath $package){Remove-Item -LiteralPath $package -Force -ErrorAction SilentlyContinue}
+  if(Test-Path -LiteralPath $helper){Remove-Item -LiteralPath $helper -Force -ErrorAction SilentlyContinue}
+  $parent=Split-Path -Parent $helper
+  if((Test-Path -LiteralPath $parent) -and @(Get-ChildItem -LiteralPath $parent -Force).Count -eq 0){Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue}
+}
+)PS";
+    bool written = std::fwrite("\xEF\xBB\xBF", 1, 3, helper) == 3 &&
+                   std::fwrite(helperText, 1, std::strlen(helperText), helper) == std::strlen(helperText);
+    if (std::fclose(helper) != 0) written = false;
+    require(written, "Cannot write the update helper");
+    auto systemRoot = g_getenv("SystemRoot");
+    require(systemRoot && *systemRoot, "Cannot locate Windows PowerShell");
+    auto powershell = fs::path(systemRoot) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe";
+    require(fs::is_regular_file(powershell), "Cannot locate Windows PowerShell");
+    auto setEnvironment = [](const char *name, const std::string &value) {
+        require(g_setenv(name, value.c_str(), true), std::string("Cannot set ") + name);
+    };
+    setEnvironment("CUSTOMS_UPDATE_PID", std::to_string(GetCurrentProcessId()));
+    setEnvironment("CUSTOMS_UPDATE_PACKAGE", package.u8string());
+    setEnvironment("CUSTOMS_UPDATE_DESTINATION", directory.u8string());
+    setEnvironment("CUSTOMS_UPDATE_EXECUTABLE", executable.u8string());
+    setEnvironment("CUSTOMS_UPDATE_VERSION", version);
+    setEnvironment("CUSTOMS_UPDATE_RESULT", result);
     auto scriptPath = script.u8string();
-    gchar *argv[] = {const_cast<gchar *>("powershell.exe"), const_cast<gchar *>("-NoProfile"),
+    auto powershellPath = powershell.u8string();
+    gchar *argv[] = {const_cast<gchar *>(powershellPath.c_str()), const_cast<gchar *>("-NoProfile"),
                      const_cast<gchar *>("-NonInteractive"), const_cast<gchar *>("-ExecutionPolicy"),
                      const_cast<gchar *>("Bypass"), const_cast<gchar *>("-WindowStyle"),
                      const_cast<gchar *>("Hidden"), const_cast<gchar *>("-File"),
                      const_cast<gchar *>(scriptPath.c_str()), nullptr};
-    auto workingDirectory = fs::temp_directory_path().u8string();
+    auto workingDirectory = directory.u8string();
     GError *error = nullptr;
-    bool ok = g_spawn_async(workingDirectory.c_str(), argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr,
+    bool ok = g_spawn_async(workingDirectory.c_str(), argv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr,
                             nullptr, &error);
+    for (const char *name : {"CUSTOMS_UPDATE_PID", "CUSTOMS_UPDATE_PACKAGE", "CUSTOMS_UPDATE_DESTINATION",
+                             "CUSTOMS_UPDATE_EXECUTABLE", "CUSTOMS_UPDATE_VERSION", "CUSTOMS_UPDATE_RESULT"})
+        g_unsetenv(name);
     std::string message = error ? error->message : "Cannot start the update helper";
     if (error) g_error_free(error);
     require(ok, message + ". Install the downloaded package manually.");
 #else
+    (void)version;
     const char *running = g_getenv("APPIMAGE");
     require(running && *running,
             "This build is not an AppImage. Download the new package from the release page and replace this build manually.");
     std::error_code error;
     auto target = fs::canonical(fs::u8path(running), error);
     require(!error, "Cannot locate the running AppImage: " + error.message());
-    auto incoming = target.parent_path() / ("." + target.filename().string() + ".new");
-    fs::copy_file(package, incoming, fs::copy_options::overwrite_existing, error);
-    require(!error, "Cannot write next to the AppImage (" + error.message() +
-                        "). Move the AppImage to a writable folder or install the update manually.");
-    fs::permissions(incoming,
-                    fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
-                        fs::perms::others_read | fs::perms::others_exec,
-                    error);
-    if (error) {
-        fs::remove(incoming);
-        require(false, "Cannot set permissions on the update package: " + error.message());
+    auto pattern = (target.parent_path() / ".RiffRacer-Customs-XXXXXX").u8string();
+    std::vector<char> temporary(pattern.begin(), pattern.end());
+    temporary.push_back(0);
+    int descriptor = mkstemp(temporary.data());
+    require(descriptor >= 0, "Cannot create a temporary update file next to the AppImage");
+    fs::path incoming(temporary.data());
+    try {
+        std::ifstream source(package, std::ios::binary);
+        require(bool(source), "Cannot read the downloaded package");
+        std::array<char, 65536> block{};
+        while (source) {
+            source.read(block.data(), block.size());
+            auto count = source.gcount();
+            size_t written = 0;
+            while (written < size_t(count)) {
+                auto result = write(descriptor, block.data() + written, size_t(count) - written);
+                require(result > 0, "Cannot write the update next to the AppImage");
+                written += size_t(result);
+            }
+        }
+        require(source.eof(), "Cannot read the complete downloaded package");
+        require(fsync(descriptor) == 0, "Cannot flush the update package");
+        require(fchmod(descriptor, 0755) == 0, "Cannot set update package permissions");
+        int closed = close(descriptor);
+        descriptor = -1;
+        require(closed == 0, "Cannot finish the update package");
+        fs::rename(incoming, target, error);
+        require(!error, "Cannot replace the running AppImage (" + error.message() +
+                            "). Install the update manually.");
+    } catch (...) {
+        if (descriptor >= 0) close(descriptor);
+        std::error_code ignored;
+        fs::remove(incoming, ignored);
+        throw;
     }
-    fs::rename(incoming, target, error);
-    if (error) {
-        fs::remove(incoming);
-        require(false, "Cannot replace the running AppImage (" + error.message() +
-                           "). Install the update manually.");
-    }
-    fs::remove(package, error);
+    std::error_code ignored;
+    fs::remove(package, ignored);
     relaunch(target);
 #endif
 }
@@ -406,6 +575,7 @@ inline void checkWorker(std::shared_ptr<State> state, Channel channel, bool manu
 
 inline void installWorker(std::shared_ptr<State> state) {
     fs::path package;
+    std::unique_ptr<TempDirectory> temporary;
     try {
         Release release;
         {
@@ -429,11 +599,15 @@ inline void installWorker(std::shared_ptr<State> state) {
         auto expected = checksumFor(sums, release.asset);
         if (!release.sha256.empty())
             require(lowerHex(release.sha256) == expected, "The package metadata and release checksum disagree");
-        package = fs::temp_directory_path() / release.asset;
+        temporary = std::make_unique<TempDirectory>();
+        package = temporary->path / release.asset;
         downloadTo(releaseUrl(release.tag, release.asset), package, maximumPackageBytes, &state->cancel,
                    [&](unsigned long long now, unsigned long long total) {
                        std::lock_guard<std::mutex> lock(state->mutex);
-                       state->percent = total > 0 ? int(now * 100 / total) : -1;
+                       if (total > 0) {
+                           long double percent = (long double)now * 100 / (long double)total;
+                           state->percent = int(std::clamp(percent, 0.0L, 100.0L));
+                       } else state->percent = -1;
                    });
         {
             std::lock_guard<std::mutex> lock(state->mutex);
@@ -450,13 +624,19 @@ inline void installWorker(std::shared_ptr<State> state) {
             fs::remove(package, ignored);
             require(false, "The downloaded update did not match the release checksum");
         }
+        require(lowerHex(fileSha256(package)) == expected,
+                "The downloaded update changed before installation");
         {
             std::lock_guard<std::mutex> lock(state->mutex);
             state->stage = Stage::Installing;
             state->message = "Installing " + release.version + ". Riff Racer Customs will restart.";
             state->percent = -1;
         }
-        installPackage(package);
+        installPackage(package, release.version);
+#ifdef _WIN32
+        // The PowerShell helper owns the package and script until it exits.
+        if (temporary) temporary->keep = true;
+#endif
         setStage(state, Stage::Installed, "Installed " + release.version + ". Riff Racer Customs is restarting.");
     } catch (const std::exception &error) {
         Stage stage;
@@ -467,10 +647,12 @@ inline void installWorker(std::shared_ptr<State> state) {
         std::string message = error.what();
         std::error_code ignored;
         if (!package.empty()) {
-            if (stage == Stage::Installing && fs::exists(package, ignored))
+            if (stage == Stage::Installing && fs::exists(package, ignored)) {
+                if (temporary) temporary->keep = true;
                 message += " The verified package is saved at " + package.u8string() + ".";
-            else
+            } else {
                 fs::remove(package, ignored);
+            }
         }
         if (canceled(state)) {
             setStage(state, Stage::Ready, "Update canceled; the installed editor is unchanged.");
@@ -495,6 +677,8 @@ public:
     ~UpdatePanel() {
         state_->cancel = true;
         if (timer_) g_source_remove(timer_);
+        if (destroyHandler_ && toplevel_) g_signal_handler_disconnect(toplevel_, destroyHandler_);
+        joinWorkers();
     }
     UpdatePanel(const UpdatePanel &) = delete;
     UpdatePanel &operator=(const UpdatePanel &) = delete;
@@ -507,8 +691,11 @@ public:
         g_signal_connect(button_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
             static_cast<UpdatePanel *>(data)->openDialog();
         }), this);
-        g_signal_connect(gtk_widget_get_toplevel(row), "destroy", G_CALLBACK(+[](GtkWidget *, gpointer data) {
+        toplevel_ = gtk_widget_get_toplevel(row);
+        destroyHandler_ = g_signal_connect(toplevel_, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer data) {
             auto &panel = *static_cast<UpdatePanel *>(data);
+            panel.destroyHandler_ = 0;
+            panel.toplevel_ = nullptr;
             panel.button_ = nullptr;
             panel.state_->cancel = true;
         }), this);
@@ -559,11 +746,19 @@ private:
     std::shared_ptr<State> state_;
     Settings settings_;
     guint timer_ = 0;
+    gulong destroyHandler_ = 0;
+    GtkWidget *toplevel_ = nullptr;
     GtkWidget *button_ = nullptr, *dialog_ = nullptr;
     GtkWidget *dialogChannel_ = nullptr, *dialogAutoCheck_ = nullptr, *status_ = nullptr;
     GtkWidget *progress_ = nullptr, *notes_ = nullptr, *install_ = nullptr, *checkButton_ = nullptr;
     bool syncing_ = false, pendingQuit_ = false, reported_ = false, cached_ = false;
     std::string notesShown_, buttonLabel_;
+    std::thread checkThread_, installThread_;
+
+    void joinWorkers() {
+        if (checkThread_.joinable()) checkThread_.join();
+        if (installThread_.joinable()) installThread_.join();
+    }
 
     void save() {
         try {
@@ -585,25 +780,43 @@ private:
             if (state_->stage == Stage::Checking || state_->stage == Stage::Downloading ||
                 state_->stage == Stage::Verifying || state_->stage == Stage::Installing)
                 return;
+            state_->cancel = false;
+            state_->stage = Stage::Checking;
+            state_->manual = manual;
+            state_->message = settings_.channel == Channel::Beta
+                                  ? "Checking for beta releases…"
+                                  : "Checking for stable releases…";
+            state_->error.clear();
+            state_->percent = -1;
         }
-        state_->cancel = false;
+        if (checkThread_.joinable()) checkThread_.join();
         auto state = state_;
         auto channel = settings_.channel;
-        std::thread([state, channel, manual] { checkWorker(state, channel, manual); }).detach();
+        checkThread_ = std::thread([state, channel, manual] { checkWorker(state, channel, manual); });
     }
 
     void startInstall() {
+        std::string previous;
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (!state_->available || !state_->installable) return;
             if (state_->stage == Stage::Checking || state_->stage == Stage::Downloading ||
                 state_->stage == Stage::Verifying || state_->stage == Stage::Installing)
                 return;
+            previous = state_->message;
+            state_->cancel = false;
+            state_->stage = Stage::Downloading;
+            state_->message = "Preparing update…";
+            state_->error.clear();
+            state_->percent = -1;
         }
-        if (mayInstall_ && !mayInstall_()) return;
-        state_->cancel = false;
+        if (mayInstall_ && !mayInstall_()) {
+            setStage(state_, Stage::Ready, previous.empty() ? "Update canceled." : previous);
+            return;
+        }
+        if (installThread_.joinable()) installThread_.join();
         auto state = state_;
-        std::thread([state] { installWorker(state); }).detach();
+        installThread_ = std::thread([state] { installWorker(state); });
     }
 
     void createDialog() {
@@ -706,7 +919,10 @@ private:
                 state_->cancel = true;
         }
         closeDialog();
-        if (pendingQuit_) quit_();
+        if (pendingQuit_) {
+            joinWorkers();
+            quit_();
+        }
     }
 
     void refresh() {
@@ -777,21 +993,29 @@ private:
         if (stage == Stage::Installed && !pendingQuit_) {
             pendingQuit_ = true;
             if (dialog_) gtk_dialog_response(GTK_DIALOG(dialog_), GTK_RESPONSE_CLOSE);
-            else quit_();
+            else {
+                joinWorkers();
+                quit_();
+            }
         }
     }
 
     void showResultFile() {
-        auto path = fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "update-result.txt";
-        std::error_code error;
-        if (!fs::exists(path, error)) return;
-        auto text = read(path.u8string());
-        fs::remove(path, error);
-        std::string result(text.begin(), text.end());
-        if (result.rfind("\xEF\xBB\xBF", 0) == 0) result.erase(0, 3);
-        while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) result.pop_back();
-        if (button_ && !result.empty())
-            gtk_widget_set_tooltip_text(button_, ("Last update: " + result).c_str());
+        try {
+            auto path = fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "update-result.txt";
+            std::error_code error;
+            if (!fs::exists(path, error)) return;
+            auto text = read(path.u8string());
+            fs::remove(path, error);
+            std::string result(text.begin(), text.end());
+            if (result.rfind("\xEF\xBB\xBF", 0) == 0) result.erase(0, 3);
+            while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) result.pop_back();
+            if (button_ && !result.empty())
+                gtk_widget_set_tooltip_text(button_, ("Last update: " + result).c_str());
+        } catch (const std::exception &) {
+            // A previous update result is advisory; a broken result file must
+            // not prevent the editor from starting.
+        }
     }
 };
 

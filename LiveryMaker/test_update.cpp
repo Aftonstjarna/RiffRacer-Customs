@@ -53,6 +53,14 @@ int main() {
     CHECK(refuses([&] { candidate(Json::parse("{\"tag_name\":\"v1.2.3\"}")); }));
     CHECK(refuses([&] { candidate(Json::parse(releaseJson("v1.2.3", false, false, "2026-11-22 00:00:00"))); }));
     CHECK(refuses([&] { candidate(Json::parse("{}")); }));
+    auto nullBody = candidate(Json::parse("{\"tag_name\":\"v1.2.3\",\"prerelease\":false,\"draft\":false,"
+        "\"published_at\":\"2026-11-22T00:00:00Z\",\"body\":null}"));
+    CHECK(nullBody.notes.empty());
+    auto withDraft = Json::parse(std::string("[") +
+        "{\"tag_name\":\"v0.3.2-beta.1\",\"prerelease\":true,\"draft\":true,\"published_at\":null,\"body\":null}," +
+        releaseJson("v0.3.1-beta.2", true, false, "2026-11-22T00:00:00Z") + "]");
+    auto draftSkipped = selectFromPage(withDraft, Channel::Beta);
+    CHECK(draftSkipped && draftSkipped->version == "0.3.1-beta.2");
 
     // A newer page replaces an earlier best candidate.
     auto old = selectFromPage(page, Channel::Beta);
@@ -108,6 +116,7 @@ int main() {
     CHECK(refuses([&] { checksumFor(digest + "  " + asset + "\n" + digest + "  " + asset + "\n", asset); }));
     CHECK(refuses([&] { checksumFor(digest + "  " + asset + "\n" + std::string(64, 'd') + "  " + asset + "\n", asset); }));
     CHECK(refuses([&] { checksumFor("bad  " + asset + "\n", asset); }));
+    CHECK(refuses([&] { checksumFor(digest + asset + "\n", asset); }));
     CHECK(checksumFor(std::string(64, 'B') + " *" + asset + "\n", asset) == std::string(64, 'b'));
 
     // Channel state participates in the install decision.

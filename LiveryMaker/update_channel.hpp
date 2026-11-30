@@ -115,7 +115,7 @@ inline Candidate candidate(const Json &release) {
     Candidate result;
     result.tag = release["tag_name"].get<std::string>();
     result.published = release["published_at"].get<std::string>();
-    result.notes = release.value("body", std::string());
+    if (release.contains("body") && release["body"].is_string()) result.notes = release["body"].get<std::string>();
     require(timestamp(result.published), "Release publication time is malformed");
     result.draft = release["draft"].get<bool>();
     result.prerelease = release["prerelease"].get<bool>();
@@ -135,6 +135,10 @@ inline std::optional<Candidate> selectFromPage(const Json &page, Channel channel
     require(page.is_array(), "GitHub returned an invalid release list");
     std::optional<Candidate> best;
     for (const auto &entry : page) {
+        // Draft releases can have a null publication time and body. Skip them
+        // before parsing so one incomplete draft does not reject the page.
+        if (!entry.is_object() || entry.value("draft", false)) continue;
+        if (!entry.contains("published_at") || !entry["published_at"].is_string()) continue;
         auto item = candidate(entry);
         if (!item.prerelease || item.draft) continue;
         if (!best || newer(item, *best)) best = item;
@@ -223,6 +227,8 @@ inline std::string checksumFor(const std::string &sums, const std::string &filen
         if (line.size() < 67) continue;
         auto digest = line.substr(0, 64);
         if (!hexDigest(digest)) continue;
+        // A checksum line must separate the digest from the filename.
+        if (line[64] != ' ' && line[64] != '\t') continue;
         size_t name = 64;
         while (name < line.size() && (line[name] == ' ' || line[name] == '\t')) name++;
         if (name < line.size() && line[name] == '*') name++;
