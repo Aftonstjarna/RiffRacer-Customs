@@ -287,18 +287,22 @@ inline Image decodeDDS(const Texture &t, int face = 0) {
         }
     return out;
 }
-inline void savePNG(const fs::path &p, const Image &image) {
-    fs::create_directories(p.parent_path());
+inline Bytes encodePNG(const Image &image) {
+    require(image.width && image.height && image.pixels.size()==size_t(image.width)*image.height*4,"Invalid PNG image");
     png_image png{};
     png.version = PNG_IMAGE_VERSION;
     png.width = image.width;
     png.height = image.height;
     png.format = PNG_FORMAT_RGBA;
     png_alloc_size_t size=0;
-    require(png_image_write_to_memory(&png,nullptr,&size,0,image.pixels.data(),0,nullptr)!=0,"PNG sizing failed");
+    if(png_image_write_to_memory(&png,nullptr,&size,0,image.pixels.data(),0,nullptr)==0){png_image_free(&png);throw std::runtime_error("PNG sizing failed");}
     Bytes encoded(size);
-    require(png_image_write_to_memory(&png,encoded.data(),&size,0,image.pixels.data(),0,nullptr)!=0,"PNG encoding failed");
-    encoded.resize(size);write(p,encoded);png_image_free(&png);
+    if(png_image_write_to_memory(&png,encoded.data(),&size,0,image.pixels.data(),0,nullptr)==0){png_image_free(&png);throw std::runtime_error("PNG encoding failed");}
+    encoded.resize(size);png_image_free(&png);return encoded;
+}
+inline void savePNG(const fs::path &p, const Image &image) {
+    fs::create_directories(p.parent_path());
+    write(p,encodePNG(image));
 }
 inline Json material(const Json &m) {
     std::string name = lower(m.at("name"));

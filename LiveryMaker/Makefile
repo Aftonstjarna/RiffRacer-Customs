@@ -7,7 +7,7 @@ OUT ?= ../build/livery-maker
 LDFLAGS ?=
 EXEEXT ?=
 APP ?= reriff-livery-maker
-BASE_LIBS = -lpng -lz -lcrypto
+BASE_LIBS = -lpng -lz -lcrypto -ljpeg
 CURL_LIBS = $(shell pkg-config --libs libcurl)
 LIBS = $(BASE_LIBS) $(CURL_LIBS)
 CURLFLAGS = $(shell pkg-config --cflags libcurl)
@@ -23,7 +23,7 @@ $(OUT)/$(APP)$(EXEEXT): main.cpp core.hpp paint.hpp config_author.hpp economy.hp
 $(OUT)/test-livery$(EXEEXT): test.cpp core.hpp paint.hpp ../NativeLinux/native_assets.hpp ../NativeLinux/native_common.hpp ../NativeLinux/archive.hpp
 	mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) test.cpp -o $@ $(BASE_LIBS) $(LDFLAGS)
-test: $(OUT)/test-livery$(EXEEXT) $(OUT)/test-origin$(EXEEXT) $(OUT)/test-model-import$(EXEEXT) $(OUT)/test-car-hud$(EXEEXT) $(OUT)/test-surface-snap$(EXEEXT) $(OUT)/test-update$(EXEEXT) $(OUT)/test-texture$(EXEEXT) $(OUT)/test-decimate$(EXEEXT) $(OUT)/test-settings$(EXEEXT) $(OUT)/test-mod-editor$(EXEEXT) $(OUT)/test-mod-appearance$(EXEEXT) $(OUT)/test-multiplier$(EXEEXT) $(OUT)/test-economy$(EXEEXT)
+test: $(OUT)/test-livery$(EXEEXT) $(OUT)/test-origin$(EXEEXT) $(OUT)/test-model-import$(EXEEXT) $(OUT)/test-car-hud$(EXEEXT) $(OUT)/test-surface-snap$(EXEEXT) $(OUT)/test-update$(EXEEXT) $(OUT)/test-texture$(EXEEXT) $(OUT)/test-decimate$(EXEEXT) $(OUT)/test-settings$(EXEEXT) $(OUT)/test-jpeg$(EXEEXT) $(OUT)/test-mod-editor$(EXEEXT) $(OUT)/test-mod-appearance$(EXEEXT) $(OUT)/test-multiplier$(EXEEXT) $(OUT)/test-economy$(EXEEXT)
 	$(OUT)/test-livery$(EXEEXT)
 	$(OUT)/test-origin$(EXEEXT)
 	$(OUT)/test-model-import$(EXEEXT)
@@ -33,6 +33,7 @@ test: $(OUT)/test-livery$(EXEEXT) $(OUT)/test-origin$(EXEEXT) $(OUT)/test-model-
 	$(OUT)/test-texture$(EXEEXT)
 	$(OUT)/test-decimate$(EXEEXT)
 	$(OUT)/test-settings$(EXEEXT)
+	$(OUT)/test-jpeg$(EXEEXT)
 .PHONY: all test
 
 $(OUT)/test-mod-editor$(EXEEXT): test_mod_editor.cpp mod_editor.hpp core.hpp paint.hpp ../NativeLinux/native_assets.hpp
@@ -82,6 +83,10 @@ $(OUT)/test-decimate$(EXEEXT): test_decimate.cpp decimate.hpp
 $(OUT)/test-settings$(EXEEXT): test_settings.cpp settings.hpp update_channel.hpp core.hpp
 	mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) test_settings.cpp -o $@ $(BASE_LIBS) $$(pkg-config --cflags --libs glib-2.0) $(LDFLAGS)
+
+$(OUT)/test-jpeg$(EXEEXT): test_jpeg.cpp model_import.hpp texture_encode.hpp decimate.hpp mod_editor.hpp mod_names.hpp core.hpp
+	mkdir -p $(OUT)
+	$(CXX) $(CXXFLAGS) test_jpeg.cpp -o $@ $(BASE_LIBS) $(LDFLAGS)
 
 clean:
 	rm -rf $(OUT)

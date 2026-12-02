@@ -6,6 +6,8 @@
 #include "config_author.hpp"
 #include <optional>
 #include <functional>
+#include <csetjmp>
+#include <jpeglib.h>
 namespace livery::importer {
 // Static glTF 2.0 input. No executable helpers, external URIs or asset downloads.
 using P=std::array<double,3>;
@@ -23,6 +25,36 @@ inline const char* roleName(int r){static const char* names[]={"Painted body","G
 struct Part {std::string name,material;int role=Body,materialIndex=-1;std::vector<P> positions,normals;std::vector<std::array<float,2>> uv;std::vector<uint32_t> indices;};
 struct SourceMaterial {std::string name;int image=-1;bool alpha=false;std::array<double,4> baseColor{1,1,1,1};};
 struct Source {std::string title,author,license,sourceUrl;std::vector<Part> parts;std::vector<SourceMaterial> materials;std::vector<Bytes> images;std::string hash;size_t triangles=0,textures=0;Bounds bounds;};
+struct JpegError {jpeg_error_mgr pub;jmp_buf jump;};
+inline void jpegErrorExit(j_common_ptr info){auto *error=reinterpret_cast<JpegError *>(info->err);longjmp(error->jump,1);}
+inline Image decodeJPEG(const Bytes &encoded){
+ require(encoded.size()>=4&&encoded[0]==0xff&&encoded[1]==0xd8,"Invalid embedded JPEG");
+ auto *info=static_cast<jpeg_decompress_struct *>(std::calloc(1,sizeof(jpeg_decompress_struct)));auto *error=static_cast<JpegError *>(std::calloc(1,sizeof(JpegError)));
+ require(info&&error,"Cannot allocate JPEG decoder");
+ info->err=jpeg_std_error(&error->pub);error->pub.error_exit=jpegErrorExit;
+ struct Buffers {JSAMPLE *row=nullptr;unsigned char *pixels=nullptr;};
+ auto *buffers=static_cast<Buffers *>(std::calloc(1,sizeof(Buffers)));require(buffers,"Cannot allocate JPEG buffers");
+ unsigned width=0,height=0;
+ auto cleanup=[&]{std::free(buffers->row);std::free(buffers->pixels);std::free(buffers);jpeg_destroy_decompress(info);std::free(info);std::free(error);};
+ if(setjmp(error->jump)){cleanup();throw std::runtime_error("Invalid or truncated embedded JPEG");}
+ try{
+  jpeg_create_decompress(info);jpeg_mem_src(info,encoded.data(),encoded.size());
+  require(jpeg_read_header(info,TRUE)==JPEG_HEADER_OK,"Invalid embedded JPEG header");
+  info->out_color_space=JCS_RGB;
+  require(jpeg_start_decompress(info)!=0,"Cannot start JPEG decompression");
+  width=info->output_width;height=info->output_height;
+  require(width&&height&&width<=8192&&height<=8192&&info->output_components==3,"Unsupported JPEG dimensions or color space");
+  size_t rowBytes=size_t(width)*3,imageBytes=size_t(width)*height*4;
+  buffers->row=static_cast<JSAMPLE *>(std::malloc(rowBytes));buffers->pixels=static_cast<unsigned char *>(std::malloc(imageBytes));
+  require(buffers->row&&buffers->pixels,"Cannot allocate JPEG image");
+  while(info->output_scanline<height){JSAMPROW rows[1]={buffers->row};require(jpeg_read_scanlines(info,rows,1)==1,"Truncated JPEG scanline");
+   for(unsigned x=0;x<width;x++){size_t source=size_t(x)*3,target=(size_t(info->output_scanline-1)*width+x)*4;buffers->pixels[target]=buffers->row[source];buffers->pixels[target+1]=buffers->row[source+1];buffers->pixels[target+2]=buffers->row[source+2];buffers->pixels[target+3]=255;}}
+  require(jpeg_finish_decompress(info)!=0,"Truncated JPEG");
+  jpeg_destroy_decompress(info);std::free(info);std::free(error);std::free(buffers->row);buffers->row=nullptr;info=nullptr;error=nullptr;
+  Bytes out(buffers->pixels,buffers->pixels+imageBytes);std::free(buffers->pixels);buffers->pixels=nullptr;std::free(buffers);
+  return {width,height,std::move(out)};
+ }catch(...){cleanup();throw;}
+}
 inline Source readGLB(const Bytes&bytes){
  require(bytes.size()>=20&&bytes.size()<=256*1024*1024&&u32(bytes,0)==0x46546c67&&u32(bytes,4)==2&&u32(bytes,8)==bytes.size(),"Expected a complete GLB 2.0 file (maximum 256 MiB)");
  Json doc;Bytes bin;size_t at=12;bool first=true,haveBin=false;
@@ -34,7 +66,7 @@ inline Source readGLB(const Bytes&bytes){
  Source source;
  std::vector<int> textureImages;
  for(const auto &texture:doc.value("textures",Json::array())){require(texture.is_object()&&texture.contains("source")&&texture["source"].is_number_unsigned()&&!texture.contains("extensions"),"Unsupported glTF texture");textureImages.push_back(texture["source"].get<int>());}
- uint64_t imageBytes=0;for(const auto &image:doc.value("images",Json::array())){require(image.is_object()&&image.contains("bufferView")&&!image.contains("uri"),"Only embedded glTF images are supported");require(image.value("mimeType",std::string())=="image/png","Only PNG glTF textures are supported");auto view=doc.at("bufferViews").at(image.at("bufferView").get<size_t>());size_t start=view.value("byteOffset",size_t(0)),length=view.at("byteLength");require(start<=bin.size()&&length<=bin.size()-start,"Image exceeds buffer");require(source.images.size()<4096,"Too many embedded images");imageBytes+=length;require(imageBytes<=512ULL*1024*1024,"Embedded images exceed the import limit");source.images.emplace_back(bin.begin()+start,bin.begin()+start+length);require(source.images.back().size()>8&&source.images.back()[0]==0x89&&source.images.back()[1]=='P'&&source.images.back()[2]=='N'&&source.images.back()[3]=='G',"Invalid embedded PNG");}
+ uint64_t imageBytes=0,decodedImageBytes=0;for(const auto &image:doc.value("images",Json::array())){require(image.is_object()&&image.contains("bufferView")&&!image.contains("uri"),"Only embedded glTF images are supported");auto mime=image.value("mimeType",std::string());require(mime=="image/png"||mime=="image/jpeg","Only PNG and JPEG glTF textures are supported");auto view=doc.at("bufferViews").at(image.at("bufferView").get<size_t>());size_t start=view.value("byteOffset",size_t(0)),length=view.at("byteLength");require(start<=bin.size()&&length<=bin.size()-start,"Image exceeds buffer");require(source.images.size()<4096,"Too many embedded images");imageBytes+=length;require(imageBytes<=512ULL*1024*1024,"Embedded images exceed the import limit");Bytes encoded(bin.begin()+start,bin.begin()+start+length);if(mime=="image/png"){require(encoded.size()>8&&encoded[0]==0x89&&encoded[1]=='P'&&encoded[2]=='N'&&encoded[3]=='G',"Invalid embedded PNG");source.images.push_back(std::move(encoded));}else{auto decoded=decodeJPEG(encoded);source.images.push_back(rr::encodePNG(decoded));}decodedImageBytes+=source.images.back().size();require(decodedImageBytes<=512ULL*1024*1024,"Decoded images exceed the import limit");}
  for(size_t i=0;i<doc.value("materials",Json::array()).size();i++){const auto &material=doc.at("materials").at(i);require(material.is_object(),"Invalid glTF material");SourceMaterial parsed;parsed.name=material.value("name",std::string("Material ")+std::to_string(i));parsed.alpha=material.value("alphaMode",std::string())=="BLEND"||material.value("alphaMode",std::string())=="MASK";if(material.contains("pbrMetallicRoughness")){const auto &pbr=material["pbrMetallicRoughness"];if(pbr.contains("baseColorFactor")&&pbr["baseColorFactor"].is_array())for(size_t c=0;c<4&&c<pbr["baseColorFactor"].size();c++)parsed.baseColor[c]=pbr["baseColorFactor"][c].get<double>();if(pbr.contains("baseColorTexture")){auto index=pbr["baseColorTexture"].value("index",size_t(-1));require(index<textureImages.size()&&textureImages[index]>=0&&size_t(textureImages[index])<source.images.size(),"Invalid base color texture");parsed.image=textureImages[index];}}source.materials.push_back(std::move(parsed));}
  auto values=[&](size_t index,int width){const auto&a=doc.at("accessors").at(index);require(!a.contains("sparse")&&!a.value("normalized",false),"Sparse or normalized attributes require baking before import");std::string type=a.at("type");require(type==(width==1?"SCALAR":width==2?"VEC2":"VEC3"),"Unexpected accessor type");int ct=a.at("componentType");size_t component=ct==5126||ct==5125?4:ct==5123?2:ct==5121?1:0;require(component>0&&(width==1||ct==5126),"Unsupported accessor component type");const auto&v=doc.at("bufferViews").at(a.at("bufferView").get<size_t>());require(v.value("buffer",0)==0,"Invalid buffer reference");size_t count=a.at("count"),start=v.value("byteOffset",size_t(0)),length=v.at("byteLength"),offset=a.value("byteOffset",size_t(0)),stride=v.value("byteStride",component*width);require(count>0&&count<=2000000&&stride>=component*width&&stride<=252&&stride%component==0&&start<=bin.size()&&length<=bin.size()-start&&offset<=length&&component*width<=length-offset&&(count-1)<=(length-offset-component*width)/stride,"Accessor exceeds buffer bounds or conversion limit");std::vector<std::vector<double>> result(count,std::vector<double>(width));for(size_t i=0;i<count;i++)for(int k=0;k<width;k++){size_t p=start+offset+i*stride+k*component;double x=ct==5126?f32(bin,p):ct==5125?u32(bin,p):ct==5123?u16(bin,p):bin[p];require(std::isfinite(x),"Nonfinite vertex attribute");result[i][k]=x;}return result;};
  source.title=title;source.author=author;source.license=license;source.sourceUrl=sourceUrl;source.hash=sha(bytes);source.textures=doc.value("textures",Json::array()).size();std::set<size_t> visited;size_t total=0;

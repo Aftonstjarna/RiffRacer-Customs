@@ -7,7 +7,7 @@ those are intentional new tooling, not matching-source reconstruction.
 
 ## Build and run
 
-Dependencies: C++17 compiler, GTK3 development libraries, libpng, zlib, OpenSSL and libcurl.
+Dependencies: C++17 compiler, GTK3 development libraries, libpng, libjpeg, zlib, OpenSSL and libcurl.
 
 ```sh
 make -C LiveryMaker all test
@@ -459,7 +459,9 @@ requires ReRiff automatic car-slot support. Export the adjusted car with
 
 The converter imports base-color textures for chrome, front-chrome, interior and
 wheel-rim parts, and grille and headlight parts are classified separately from
-the main chrome material. Each image is resized to a native power-of-two size,
+the main chrome material. Embedded PNG and JPEG images are accepted; JPEG is
+decoded and converted to PNG before atlas encoding. Each image is resized to a
+native power-of-two size,
 given a full mip chain, and encoded as DXT1 (opaque) or DXT5 (alpha); block
 endpoints use a principal-axis and least-squares fit rather than a plain
 bounding box. Material records are cloned from a suitable donor material,

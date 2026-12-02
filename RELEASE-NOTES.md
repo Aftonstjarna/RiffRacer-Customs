@@ -1,3 +1,36 @@
+# RiffRacer Customs 0.3.8-beta.1
+
+## In-game summary
+
+- Import GLBs with embedded JPEG textures as well as PNG.
+- JPEG textures are converted to PNG for native DXT encoding.
+- Malformed or oversized embedded images are rejected safely.
+
+## Full release notes
+
+- Accept embedded JPEG images in GLB imports in addition to PNG. JPEG is
+  decoded with libjpeg, converted to RGBA PNG, and then follows the existing
+  texture sizing, DXT encoding and atlas path.
+- Keep PNG input unchanged until the existing encoder runs; JPEG alpha is
+  treated as opaque.
+- Cap JPEG dimensions at 8192 px and total decoded images at 512 MiB; refuse
+  corrupt or truncated JPEGs and unsupported color spaces with an actionable
+  error.
+- Add `test-jpeg` coverage for JPEG decode, opaque alpha and PNG conversion.
+- Add libjpeg to the build, CI and editor dependency documentation.
+
+Validation: unit tests, the JPEG regression, and the importer test pass. The
+Toyota Corolla AE86 Trueno GLB, which contains one embedded JPEG, decodes to
+three PNG source images and plans all 16 source materials. Stable 0.3.7 remains
+the default channel.
+
+Limitations: JPEG color profiles and metadata are not interpreted. Only
+embedded PNG and JPEG images are accepted; other glTF image formats still need
+conversion before import. The full car-import regression continues to use the
+Impala fixture.
+
+---
+
 # RiffRacer Customs 0.3.7
 
 ## In-game summary
