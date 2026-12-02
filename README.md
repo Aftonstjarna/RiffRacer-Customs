@@ -3,6 +3,8 @@
 A graphical car, paint, PNG livery and HUD editor for Riff Racer, for Windows and Linux.
 It is a separate authoring tool, not part of the ReRiff client/server packages.
 
+![Riff Racer Customs editor: Pulse car in the Arctic paint with a livery preview](docs/customs-current.png)
+
 ## Windows
 
 Download the Windows x64 ZIP from [Releases](https://github.com/Aftonstjarna/RiffRacer-Customs/releases).

@@ -3,6 +3,7 @@
 __pycache__/
 *.pyc
 *.png
+!docs/customs-current.png
 *.exe
 native-probe*
 /dist/
