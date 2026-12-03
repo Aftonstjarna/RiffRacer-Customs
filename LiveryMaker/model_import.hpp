@@ -29,17 +29,23 @@ struct JpegError {jpeg_error_mgr pub;jmp_buf jump;};
 inline void jpegErrorExit(j_common_ptr info){auto *error=reinterpret_cast<JpegError *>(info->err);longjmp(error->jump,1);}
 inline Image decodeJPEG(const Bytes &encoded){
  require(encoded.size()>=4&&encoded[0]==0xff&&encoded[1]==0xd8,"Invalid embedded JPEG");
- auto *info=static_cast<jpeg_decompress_struct *>(std::calloc(1,sizeof(jpeg_decompress_struct)));auto *error=static_cast<JpegError *>(std::calloc(1,sizeof(JpegError)));
- require(info&&error,"Cannot allocate JPEG decoder");
+ struct Buffers {JSAMPLE *row=nullptr;unsigned char *pixels=nullptr;bool created=false;};
+ auto *info=static_cast<jpeg_decompress_struct *>(std::calloc(1,sizeof(jpeg_decompress_struct)));
+ auto *error=static_cast<JpegError *>(std::calloc(1,sizeof(JpegError)));
+ auto *buffers=static_cast<Buffers *>(std::calloc(1,sizeof(Buffers)));
+ auto cleanup=[&]{
+  if(buffers){std::free(buffers->row);std::free(buffers->pixels);bool destroy=buffers->created;std::free(buffers);buffers=nullptr;if(info&&destroy)jpeg_destroy_decompress(info);}
+  std::free(info);info=nullptr;std::free(error);error=nullptr;
+ };
+ if(!info||!error||!buffers){cleanup();throw std::runtime_error("Cannot allocate JPEG decoder");}
  info->err=jpeg_std_error(&error->pub);error->pub.error_exit=jpegErrorExit;
- struct Buffers {JSAMPLE *row=nullptr;unsigned char *pixels=nullptr;};
- auto *buffers=static_cast<Buffers *>(std::calloc(1,sizeof(Buffers)));require(buffers,"Cannot allocate JPEG buffers");
  unsigned width=0,height=0;
- auto cleanup=[&]{std::free(buffers->row);std::free(buffers->pixels);std::free(buffers);jpeg_destroy_decompress(info);std::free(info);std::free(error);};
  if(setjmp(error->jump)){cleanup();throw std::runtime_error("Invalid or truncated embedded JPEG");}
  try{
-  jpeg_create_decompress(info);jpeg_mem_src(info,encoded.data(),encoded.size());
+  jpeg_create_decompress(info);buffers->created=true;
+  jpeg_mem_src(info,encoded.data(),encoded.size());
   require(jpeg_read_header(info,TRUE)==JPEG_HEADER_OK,"Invalid embedded JPEG header");
+  require(info->image_width&&info->image_height&&info->image_width<=8192&&info->image_height<=8192,"Unsupported JPEG dimensions or color space");
   info->out_color_space=JCS_RGB;
   require(jpeg_start_decompress(info)!=0,"Cannot start JPEG decompression");
   width=info->output_width;height=info->output_height;
@@ -50,8 +56,8 @@ inline Image decodeJPEG(const Bytes &encoded){
   while(info->output_scanline<height){JSAMPROW rows[1]={buffers->row};require(jpeg_read_scanlines(info,rows,1)==1,"Truncated JPEG scanline");
    for(unsigned x=0;x<width;x++){size_t source=size_t(x)*3,target=(size_t(info->output_scanline-1)*width+x)*4;buffers->pixels[target]=buffers->row[source];buffers->pixels[target+1]=buffers->row[source+1];buffers->pixels[target+2]=buffers->row[source+2];buffers->pixels[target+3]=255;}}
   require(jpeg_finish_decompress(info)!=0,"Truncated JPEG");
-  jpeg_destroy_decompress(info);std::free(info);std::free(error);std::free(buffers->row);buffers->row=nullptr;info=nullptr;error=nullptr;
-  Bytes out(buffers->pixels,buffers->pixels+imageBytes);std::free(buffers->pixels);buffers->pixels=nullptr;std::free(buffers);
+  jpeg_destroy_decompress(info);buffers->created=false;std::free(info);info=nullptr;std::free(error);error=nullptr;std::free(buffers->row);buffers->row=nullptr;
+  Bytes out(buffers->pixels,buffers->pixels+imageBytes);std::free(buffers->pixels);buffers->pixels=nullptr;std::free(buffers);buffers=nullptr;
   return {width,height,std::move(out)};
  }catch(...){cleanup();throw;}
 }

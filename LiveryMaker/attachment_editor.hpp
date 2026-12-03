@@ -4,6 +4,7 @@
 #include "mod_names.hpp"
 #include "error_dialog.hpp"
 #include "car_template.hpp"
+#include "merge_livery.hpp"
 #include "surface_snap.hpp"
 #include "multiplier_style.hpp"
 #include "car_preview.hpp"
@@ -298,8 +299,9 @@ class AttachmentEditor {
         }
         cairo_surface_destroy(surface);return image;
     }
+    static void writeSurface(cairo_surface_t *surface,const fs::path &path){try{saveSurface(surface,path);}catch(...){cairo_surface_destroy(surface);throw;}cairo_surface_destroy(surface);}
     void exportLiveryTemplate(const fs::path &path){auto source=appearance_->imageTemplate(paintSelection());auto image=uvGuide(source.texture);size_t ink=0;for(size_t i=3;i<image.pixels.size();i+=4)if(image.pixels[i])ink++;require(ink>0,"No livery or car-paint UVs; use Save material UV template for this car");savePNG(path,image);}
-    void saveUV(){auto p=paintSelection();auto source=appearance_->imageTemplate(p);auto path=chooseArtwork(true,exportFileName(p,"uv"));if(path.empty())return;auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,source.texture.width,source.texture.height);auto *cr=cairo_create(surface);uv(cr,source.texture.width,source.texture.height);cairo_destroy(cr);auto status=cairo_surface_write_to_png(surface,path.c_str());cairo_surface_destroy(surface);require(status==CAIRO_STATUS_SUCCESS,"Could not save UV template");}
+    void saveUV(){auto p=paintSelection();auto source=appearance_->imageTemplate(p);auto path=chooseArtwork(true,exportFileName(p,"uv"));if(path.empty())return;auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,source.texture.width,source.texture.height);auto *cr=cairo_create(surface);uv(cr,source.texture.width,source.texture.height);cairo_destroy(cr);writeSurface(surface,fs::u8path(path));}
     void drawPreview(cairo_t *cr,int width,int height){
         cairo_set_source_rgb(cr,.07,.08,.10);cairo_paint(cr);if(!body_||!colors_)return;
         if(view_<2||placement_){drawCar(cr,*body_,*colors_,{currentCar_,"","","",paintIndex_},width,height,yaw_,zoom_,view_==1?nullptr:decalPreview_.get(),placement_?&nodes_:nullptr,int(selected_),pitch_,&projection_,panX_,panY_,&hit_,showCarHud_?hudPreview_.get():nullptr,&nodes_,&previewColors_);return;}
@@ -313,6 +315,44 @@ class AttachmentEditor {
         auto*chooser=gtk_file_chooser_dialog_new("Import model",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);auto*filter=gtk_file_filter_new();gtk_file_filter_set_name(filter,"glTF binary (*.glb)");gtk_file_filter_add_pattern(filter,"*.glb");gtk_file_filter_add_pattern(filter,"*.GLB");gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser),filter);std::string path;if(gtk_dialog_run(GTK_DIALOG(chooser))==GTK_RESPONSE_ACCEPT)path=chosenPath(chooser);gtk_widget_destroy(chooser);if(path.empty())return;
         ModelImportDialog importer(stock_,fs::u8path(path));auto output=importer.run(GTK_WINDOW(dialog_));if(output.empty())return;
         AttachmentEditor check(stock_,output);requestedAction=1;requestedPath=output.u8string();restartRequested=true;unsaved_=false;gtk_dialog_response(GTK_DIALOG(dialog_),100);
+    }
+    void rebuildCarTemplate(){
+        if(unsaved_){auto*q=gtk_message_dialog_new(GTK_WINDOW(dialog_),GTK_DIALOG_MODAL,GTK_MESSAGE_QUESTION,GTK_BUTTONS_YES_NO,"Discard unexported edits after rebuilding from template?");int response=gtk_dialog_run(GTK_DIALOG(q));gtk_widget_destroy(q);if(response!=GTK_RESPONSE_YES)return;}
+        auto choosePath=[&](const char *title,GtkFileChooserAction action,const char *suggest=nullptr,bool glbFilter=false){
+            auto *d=gtk_file_chooser_dialog_new(title,GTK_WINDOW(dialog_),action,"Cancel",GTK_RESPONSE_CANCEL,action==GTK_FILE_CHOOSER_ACTION_SAVE?"Save":"Open",GTK_RESPONSE_ACCEPT,nullptr);
+            gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d),true);
+            if(suggest)gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d),suggest);
+            if(glbFilter){auto *filter=gtk_file_filter_new();gtk_file_filter_set_name(filter,"glTF binary (*.glb)");gtk_file_filter_add_pattern(filter,"*.glb");gtk_file_filter_add_pattern(filter,"*.GLB");gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(d),filter);}
+            std::string result;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT)result=chosenPath(d);gtk_widget_destroy(d);return result;
+        };
+        auto templatePath=choosePath("Open car template",GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);if(templatePath.empty())return;
+        auto tpl=loadCarTemplate(fs::u8path(templatePath));require(tpl.manifest.contains("import_recipe")&&tpl.manifest.at("import_recipe").is_object(),"This template has no import recipe; use Apply appearance template in the Paint tab.");
+        auto glb=choosePath("Open source GLB",GTK_FILE_CHOOSER_ACTION_OPEN,nullptr,true);if(glb.empty())return;
+        auto *dialog=gtk_dialog_new_with_buttons("Rebuild car",GTK_WINDOW(dialog_),GTK_DIALOG_MODAL,"Cancel",GTK_RESPONSE_CANCEL,"Continue",GTK_RESPONSE_ACCEPT,nullptr);
+        auto *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);gtk_container_set_border_width(GTK_CONTAINER(box),10);auto *label=gtk_label_new("Choose the detail level for the rebuilt car. The template's roles, materials and appearance will be reapplied.");gtk_label_set_line_wrap(GTK_LABEL(label),true);gtk_box_pack_start(GTK_BOX(box),label,false,false,0);
+        auto *quality=gtk_combo_box_text_new();for(auto *text:{"Light","Vanilla-matched (recommended)","High detail","Full source detail"})gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(quality),text);int preset=tpl.manifest.at("import_recipe").value("options",Json::object()).value("quality",1);gtk_combo_box_set_active(GTK_COMBO_BOX(quality),std::clamp(preset,0,3));gtk_box_pack_start(GTK_BOX(box),quality,false,false,0);gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),box);gtk_widget_show_all(dialog);
+        int response=gtk_dialog_run(GTK_DIALOG(dialog));auto chosen=importer::Options::Quality(std::clamp(gtk_combo_box_get_active(GTK_COMBO_BOX(quality)),0,3));gtk_widget_destroy(dialog);if(response!=GTK_RESPONSE_ACCEPT)return;
+        auto out=choosePath("Export rebuilt car",GTK_FILE_CHOOSER_ACTION_SAVE,"customs-rebuilt-car");if(out.empty())return;
+        auto outPath=fs::u8path(out);rebuildFromTemplate(stock_,tpl,fs::u8path(glb),outPath,chosen);
+        AttachmentEditor check(stock_,outPath);requestedAction=1;requestedPath=outPath.u8string();restartRequested=true;unsaved_=false;gtk_dialog_response(GTK_DIALOG(dialog_),100);
+    }
+    void mergeLiveryModsDialog(){
+        std::vector<fs::path> folders;
+        for(;;){
+            auto *d=gtk_file_chooser_dialog_new("Add livery mod",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,"Cancel",GTK_RESPONSE_CANCEL,"Choose",GTK_RESPONSE_ACCEPT,nullptr);
+            std::string path;if(gtk_dialog_run(GTK_DIALOG(d))==GTK_RESPONSE_ACCEPT)path=chosenPath(d);gtk_widget_destroy(d);
+            if(path.empty())break;
+            folders.push_back(fs::u8path(path));
+            auto *q=gtk_message_dialog_new(GTK_WINDOW(dialog_),GTK_DIALOG_MODAL,GTK_MESSAGE_QUESTION,GTK_BUTTONS_YES_NO,"Add another livery mod?");int answer=gtk_dialog_run(GTK_DIALOG(q));gtk_widget_destroy(q);
+            if(answer!=GTK_RESPONSE_YES)break;
+        }
+        require(folders.size()>=2,"Choose at least two livery mods");
+        auto *saveDialog=gtk_file_chooser_dialog_new("Export merged livery mod",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_SAVE,"Cancel",GTK_RESPONSE_CANCEL,"Export",GTK_RESPONSE_ACCEPT,nullptr);
+        gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(saveDialog),true);gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(saveDialog),"merged-livery-mod");
+        std::string out;if(gtk_dialog_run(GTK_DIALOG(saveDialog))==GTK_RESPONSE_ACCEPT)out=chosenPath(saveDialog);gtk_widget_destroy(saveDialog);
+        if(out.empty())return;
+        auto merged=mergeLiveryMods(stock_,folders);publishPaintMod(merged.files,merged.metadata,fs::u8path(out));
+        message("Merged livery mod: "+out+". Remove or disable the original livery mods; install only this merged folder.");
     }
     void openSource(int action){
         std::string path;if(action!=3){auto *chooser=gtk_file_chooser_dialog_new(action==0?"Open game folder":action==1?"Import mod folder":"Import mod ZIP",GTK_WINDOW(dialog_),action==2?GTK_FILE_CHOOSER_ACTION_OPEN:GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,"Cancel",GTK_RESPONSE_CANCEL,"Open",GTK_RESPONSE_ACCEPT,nullptr);if(gtk_dialog_run(GTK_DIALOG(chooser))==GTK_RESPONSE_ACCEPT)path=chosenPath(chooser);gtk_widget_destroy(chooser);if(path.empty())return;}
@@ -559,14 +599,14 @@ class AttachmentEditor {
         auto path=chosen.empty()?fs::u8path(choosePNG("Import material PNG",false)):chosen;if(path.empty())return;auto image=loadPNG(path,found->width,found->height);
         const char *fourcc=textures::hasAlpha(image)?"DXT5":"DXT1";auto dds=textures::buildDDS(image,fourcc);Texture updated=*found;updated.fourcc=fourcc;updated.width=image.width;updated.height=image.height;updated.flags=textures::hasAlpha(image)?2:updated.flags;updated.mips=u32(dds,28);updated.caps=u32(dds,112);updated.dds=std::move(dds);
         mod_.files[lower("assets/"+materialAtlasPath())]=textures::withTexture(mod_.assetBytes(materialAtlasPath(),stock_),updated);
-        auto key=lower(target.name);std::array<double,3> average{1,1,1};double total=0;for(size_t i=0;i<image.pixels.size();i+=4){double a=image.pixels[i+3]/255.;average[0]+=image.pixels[i]/255.*a;average[1]+=image.pixels[i+1]/255.*a;average[2]+=image.pixels[i+2]/255.*a;total+=a;}if(total>0)for(auto &c:average)c/=total;for(auto &entry:previewColors_)if(key.rfind(entry.first,0)==0)entry.second=average;
+        auto key=lower(target.name);std::array<double,3> average{0,0,0};double total=0;for(size_t i=0;i<image.pixels.size();i+=4){double a=image.pixels[i+3]/255.;average[0]+=image.pixels[i]/255.*a;average[1]+=image.pixels[i+1]/255.*a;average[2]+=image.pixels[i+2]/255.*a;total+=a;}if(total>0){for(auto &c:average)c/=total;for(auto &entry:previewColors_)if(key.rfind(entry.first,0)==0)entry.second=average;}
         markEdited();gtk_widget_queue_draw(canvas_);message("Material texture updated for "+target.name+". Export a copy to save.");
     }
     void materialUV(const fs::path &chosen={}){
         auto target=materialTarget();auto path=chosen.empty()?fs::u8path(choosePNG("Save material UV template",true,(exportBaseName(paintSelection())+"-"+exportSlug(target.name,"material")+"-uv.png").c_str())):chosen;if(path.empty())return;
         auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,target.width,target.height);require(cairo_surface_status(surface)==CAIRO_STATUS_SUCCESS,"Could not create the material UV template");auto *cr=cairo_create(surface);
         cairo_set_operator(cr,CAIRO_OPERATOR_SOURCE);cairo_set_source_rgba(cr,0,0,0,0);cairo_paint(cr);cairo_set_operator(cr,CAIRO_OPERATOR_OVER);uvBoundaries(cr,target.width,target.height,std::max(1.0,double(std::min(target.width,target.height))/1024),1,int(target.material));cairo_destroy(cr);cairo_surface_flush(surface);
-        auto status=cairo_surface_write_to_png(surface,path.u8string().c_str());cairo_surface_destroy(surface);require(status==CAIRO_STATUS_SUCCESS,"Could not save the material UV template");message("Saved material UV template to "+path.u8string()+".");
+        writeSurface(surface,path);message("Saved material UV template to "+path.u8string()+".");
     }
     std::map<std::string,std::array<double,3>> previewColors_;
     bool allLocaleNames_=false;
@@ -599,6 +639,11 @@ public:
         auto *sources=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,6);gtk_box_pack_start(GTK_BOX(content),sources,false,false,4);
         const char *sourceLabels[]={"Open game folder","Import mod folder","Import mod ZIP","Stock cars / new mod"};for(int i=0;i<4;i++){auto *button=gtk_button_new_with_label(sourceLabels[i]);gtk_box_pack_start(GTK_BOX(sources),button,false,false,0);g_object_set_data(G_OBJECT(button),"source-action",GINT_TO_POINTER(i));g_signal_connect(button,"clicked",G_CALLBACK(+[](GtkButton *b,gpointer p){auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{a.openSource(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b),"source-action")));});}),this);}
         auto*importButton=gtk_button_new_with_label("Import 3D model");gtk_box_pack_start(GTK_BOX(sources),importButton,false,false,0);g_signal_connect(importButton,"clicked",G_CALLBACK(+[](GtkButton*,gpointer p){auto&a=*static_cast<AttachmentEditor*>(p);a.guard([&]{a.importModel();});}),this);
+        auto *toolsButton=gtk_menu_button_new();gtk_button_set_label(GTK_BUTTON(toolsButton),"Tools");gtk_widget_set_tooltip_text(toolsButton,"Template rebuild and livery merge tools.");
+        auto *toolsMenu=gtk_menu_new();
+        auto *rebuildItem=gtk_menu_item_new_with_label("Rebuild car from template");gtk_widget_set_tooltip_text(rebuildItem,"Rebuilds a car template; verifies the source GLB hash.");g_signal_connect(rebuildItem,"activate",G_CALLBACK(+[](GtkMenuItem*,gpointer p){auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{a.rebuildCarTemplate();});}),this);gtk_menu_shell_append(GTK_MENU_SHELL(toolsMenu),rebuildItem);
+        auto *mergeItem=gtk_menu_item_new_with_label("Merge livery mods");gtk_widget_set_tooltip_text(mergeItem,"Combines livery-only mods for different paints of one car.");g_signal_connect(mergeItem,"activate",G_CALLBACK(+[](GtkMenuItem*,gpointer p){auto &a=*static_cast<AttachmentEditor*>(p);a.guard([&]{a.mergeLiveryModsDialog();});}),this);gtk_menu_shell_append(GTK_MENU_SHELL(toolsMenu),mergeItem);
+        gtk_widget_show_all(toolsMenu);gtk_menu_button_set_popup(GTK_MENU_BUTTON(toolsButton),toolsMenu);gtk_box_pack_start(GTK_BOX(sources),toolsButton,false,false,0);
         auto *top=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);gtk_box_pack_start(GTK_BOX(content),top,false,false,5);
         car_=gtk_combo_box_text_new();paint_=gtk_combo_box_text_new();
         for(auto *combo:{car_,paint_}){auto *cells=gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(combo));for(auto *cell=cells;cell;cell=cell->next)g_object_set(G_OBJECT(cell->data),"ellipsize",PANGO_ELLIPSIZE_END,"width-chars",16,nullptr);g_list_free(cells);}
@@ -714,8 +759,25 @@ public:
             for(const auto &mode:{"replace","add"}){ImportedMod check(out/mode,&stock_);auto origin=check.originMetadata();require(origin.packageId()==identity&&origin.overwrite()==(std::string(mode)=="replace"),"Migration identity or policy lost");for(const auto &id:missing)require(origin.mappings().at(id)=="alf","Migration donor lost");}
         }
         require(std::none_of(fs::directory_iterator(mod_.source),fs::directory_iterator(),[](const auto &e){return lower(e.path().filename().u8string())=="origin.txt";}),"Migration modified input");
-        for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(dialog_),gtk_widget_get_allocated_height(dialog_));auto *cr=cairo_create(surface);gtk_widget_draw(dialog_,cr);cairo_destroy(cr);cairo_surface_write_to_png(surface,(out/"migration-editor.png").u8string().c_str());cairo_surface_destroy(surface);gtk_widget_destroy(dialog_);dialog_=nullptr;
+        for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(dialog_),gtk_widget_get_allocated_height(dialog_));auto *cr=cairo_create(surface);gtk_widget_draw(dialog_,cr);cairo_destroy(cr);writeSurface(surface,out/"migration-editor.png");gtk_widget_destroy(dialog_);dialog_=nullptr;
         std::cout<<(incompatible.empty()?"PASS legacy import, explicit GUI donor selection, export gating, both modes, stable identity and source preservation":"PASS legacy runtime-slot import, actionable gating and unchanged source")<<"\n";
+    }
+    void smokePackage(const fs::path &png){
+        build(nullptr);
+        require(!placement_&&gtk_notebook_get_n_pages(GTK_NOTEBOOK(notebook_))==3&&gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_))==0,"AttachmentEditor tabs or startup page are incorrect");
+        for(int page=0;page<3;page++){gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),page);while(gtk_events_pending())gtk_main_iteration();}
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),0);
+        while(gtk_events_pending())gtk_main_iteration();
+        auto width=gtk_widget_get_allocated_width(dialog_),height=gtk_widget_get_allocated_height(dialog_);
+        require(width>0&&height>0,"AttachmentEditor window has no layout");
+        auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,width,height);
+        auto *cr=cairo_create(surface);gtk_widget_draw(dialog_,cr);cairo_destroy(cr);
+        writeSurface(surface,png);
+        auto *chooser=gtk_file_chooser_dialog_new("Package test",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,nullptr);
+        gtk_widget_show_all(chooser);while(gtk_events_pending())gtk_main_iteration();gtk_widget_destroy(chooser);
+        auto *color=gtk_color_chooser_dialog_new("Color test",GTK_WINDOW(dialog_));
+        gtk_widget_show_all(color);while(gtk_events_pending())gtk_main_iteration();gtk_widget_destroy(color);
+        gtk_widget_destroy(dialog_);dialog_=nullptr;
     }
     void smokeUnified(const fs::path &out){
         require(mod_.files.empty(),"Unified stock session includes imported files");build(nullptr);require(!placement_&&gtk_notebook_get_n_pages(GTK_NOTEBOOK(notebook_))==3&&gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_))==0,"Sidebar tabs or startup page are incorrect");fs::create_directories(out);
@@ -730,10 +792,10 @@ public:
         {require(!materialTargets_.empty(),"No material textures exposed");auto target=materialTarget();auto materialPng=out/"material.png";materialPNG(true,materialPng);require(fs::is_regular_file(materialPng),"Material PNG export failed");materialPNG(false,materialPng);auto materialUv=out/"material-uv.png";materialUV(materialUv);auto guide=loadPNG(materialUv,target.width,target.height);size_t ink=0;for(size_t i=0;i<guide.pixels.size();i+=4)if(guide.pixels[i+3])ink++;require(ink>0,"Material UV template is empty");}
         appearance_->importPNG(p,diagnostic(source.texture));colors_->set(p,"col0",{25,50,75});refreshPaint();
         auto templatePath=out/"car-template-test";saveCarTemplateTo(templatePath);auto templateCheck=loadCarTemplate(templatePath);require(templateCheck.manifest.value("authored_id","")==p.car&&templateCheck.assets.count("scripts/config/paint_pc.cfg"),"Car template save failed");auto savedColor=colors_->get(p,"col0",3);colors_->set(p,"col0",{1,2,3});refreshPaint();applyCarTemplateFrom(templatePath);require(colors_->get(p,"col0",3)==savedColor,"Car template appearance was not reapplied");
-        auto paintFiles=paintModFiles(p);require(!paintFiles.empty(),"Paint-only export has no files");for(const auto &entry:paintFiles)require(entry.first.rfind("graphics/vehicles/"+p.car+"/",0)!=0,"Paint-only export included the car model");auto liveryOnly=paintModFiles(p,false);require(!liveryOnly.empty()&&liveryOnly.count("scripts/config/paint_pc.cfg")==0,"Livery-only export included paint configuration");auto paintMeta=publishPaintMod(paintFiles,{{"test","paint-only"}},out/"paint-only-mod");require(!fs::exists(out/"paint-only-mod/origin.txt")&&fs::exists(out/"paint-only-mod/livery-maker.json")&&fs::is_directory(out/"paint-only-mod/assets"),"Paint-only package layout failed");require(paintMeta["tool"]=="reriff-livery-maker-v1"&&!paintMeta.contains("origin_sha256")&&!paintMeta.contains("dat_sha256"),"Paint-only package metadata failed");auto liveryMeta=publishPaintMod(liveryOnly,{{"paint_configuration_modified",false}},out/"livery-only-mod");require(!fs::exists(out/"livery-only-mod/assets/scripts/config/paint_pc.cfg")&&fs::exists(out/"livery-only-mod/livery-maker.json"),"Livery-only package included paint configuration");require(liveryMeta["paint_configuration_modified"]==false,"Livery-only metadata changed");publishPaintMod(liveryOnly,{{"paint_configuration_modified",false}},out/"livery-only-mod");
+        auto paintFiles=paintModFiles(p);require(!paintFiles.empty(),"Paint-only export has no files");for(const auto &entry:paintFiles)require(entry.first.rfind("graphics/vehicles/"+p.car+"/",0)!=0,"Paint-only export included the car model");auto liveryOnly=paintModFiles(p,false);require(!liveryOnly.empty()&&liveryOnly.count("scripts/config/paint_pc.cfg")==0,"Livery-only export included paint configuration");auto paintMeta=publishPaintMod(paintFiles,{{"test","paint-only"}},out/"paint-only-mod");require(!fs::exists(out/"paint-only-mod/origin.txt")&&fs::exists(out/"paint-only-mod/livery-maker.json")&&fs::is_directory(out/"paint-only-mod/assets"),"Paint-only package layout failed");require(paintMeta["tool"]=="reriff-livery-maker-v2"&&paintMeta["format"]=="loose-v1"&&!paintMeta.contains("origin_sha256")&&!paintMeta.contains("dat_sha256"),"Paint-only package metadata failed");verifyOwnedMod(out/"paint-only-mod");auto liveryMeta=publishPaintMod(liveryOnly,{{"paint_configuration_modified",false}},out/"livery-only-mod");require(!fs::exists(out/"livery-only-mod/assets/scripts/config/paint_pc.cfg")&&fs::exists(out/"livery-only-mod/livery-maker.json"),"Livery-only package included paint configuration");require(liveryMeta["paint_configuration_modified"]==false,"Livery-only metadata changed");publishPaintMod(liveryOnly,{{"paint_configuration_modified",false}},out/"livery-only-mod");
         gtk_combo_box_set_active(GTK_COMBO_BOX(car_),1);gtk_combo_box_set_active_id(GTK_COMBO_BOX(car_),p.car.c_str());require(colors_->get(p,"col0",3)==std::vector<float>({25,50,75})&&appearance_->decal(p),"Switching stock cars lost edits");
-        for(int mode=0;mode<5;mode++){gtk_combo_box_set_active(GTK_COMBO_BOX(viewMode_),mode);auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,900,600);auto *cr=cairo_create(surface);drawPreview(cr,900,600);cairo_destroy(cr);require(cairo_surface_write_to_png(surface,(out/("view-"+std::to_string(mode)+".png")).u8string().c_str())==CAIRO_STATUS_SUCCESS,"Preview export failed");cairo_surface_destroy(surface);}
-        gtk_combo_box_set_active(GTK_COMBO_BOX(viewMode_),0);auto *templateSurface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,source.texture.width,source.texture.height);auto *templateCr=cairo_create(templateSurface);uv(templateCr,source.texture.width,source.texture.height);cairo_destroy(templateCr);require(cairo_surface_write_to_png(templateSurface,(out/"uv-template.png").u8string().c_str())==CAIRO_STATUS_SUCCESS,"UV export failed");cairo_surface_destroy(templateSurface);
+        for(int mode=0;mode<5;mode++){gtk_combo_box_set_active(GTK_COMBO_BOX(viewMode_),mode);auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,900,600);auto *cr=cairo_create(surface);drawPreview(cr,900,600);cairo_destroy(cr);writeSurface(surface,out/("view-"+std::to_string(mode)+".png"));}
+        gtk_combo_box_set_active(GTK_COMBO_BOX(viewMode_),0);auto *templateSurface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,source.texture.width,source.texture.height);auto *templateCr=cairo_create(templateSurface);uv(templateCr,source.texture.width,source.texture.height);cairo_destroy(templateCr);writeSurface(templateSurface,out/"uv-template.png");
         mod_.exportCopy(out/"stock-mod",extraFiles());ImportedMod roundtrip(out/"stock-mod",&stock_);ModAppearance appearance(roundtrip,stock_,labels_);require(appearance.colors->get(p,"col0",3)==std::vector<float>({25,50,75})&&appearance.decal(p),"Stock export/reimport failed");
         require(roundtrip.originMetadata().overwrite(),"Stock editor did not default to replacement");
         auto identity=roundtrip.originMetadata().packageId();gtk_combo_box_set_active_id(GTK_COMBO_BOX(exportMode_),"add");
@@ -750,10 +812,10 @@ public:
         gtk_combo_box_set_active_id(GTK_COMBO_BOX(exportMode_),"replace");
         UnlockConfig importedUnlocks(roundtrip,stock_);require(importedUnlocks.get("alf").value("songUnlock",std::string())=="GUI Title"&&appearance.colors->price(p)==321,"GUI unlock/price export failed");gtk_expander_set_expanded(GTK_EXPANDER(gtk_widget_get_parent(gtk_widget_get_parent(unlockMode_))),true);
         gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),hudPage_);
-        for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}auto *placement=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(attachmentControls_),gtk_widget_get_allocated_height(attachmentControls_));auto *placementCr=cairo_create(placement);gtk_widget_draw(attachmentControls_,placementCr);cairo_destroy(placementCr);require(cairo_surface_write_to_png(placement,(out/"placement-controls.png").u8string().c_str())==CAIRO_STATUS_SUCCESS,"Placement screenshot failed");cairo_surface_destroy(placement);gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),0);
+        for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}auto *placement=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(attachmentControls_),gtk_widget_get_allocated_height(attachmentControls_));auto *placementCr=cairo_create(placement);gtk_widget_draw(attachmentControls_,placementCr);cairo_destroy(placementCr);writeSurface(placement,out/"placement-controls.png");gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),0);
         gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),1);
-        for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}auto *liverySurface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(dialog_),gtk_widget_get_allocated_height(dialog_));auto *liveryCr=cairo_create(liverySurface);gtk_widget_draw(dialog_,liveryCr);cairo_destroy(liveryCr);require(cairo_surface_write_to_png(liverySurface,(out/"livery-tab.png").u8string().c_str())==CAIRO_STATUS_SUCCESS,"Livery tab screenshot failed");cairo_surface_destroy(liverySurface);gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),0);
-        for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(dialog_),gtk_widget_get_allocated_height(dialog_));auto *cr=cairo_create(surface);gtk_widget_draw(dialog_,cr);cairo_destroy(cr);cairo_surface_write_to_png(surface,(out/"unified-editor.png").u8string().c_str());cairo_surface_destroy(surface);gtk_widget_destroy(dialog_);dialog_=nullptr;
+        for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}auto *liverySurface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(dialog_),gtk_widget_get_allocated_height(dialog_));auto *liveryCr=cairo_create(liverySurface);gtk_widget_draw(dialog_,liveryCr);cairo_destroy(liveryCr);writeSurface(liverySurface,out/"livery-tab.png");gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),0);
+        for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(dialog_),gtk_widget_get_allocated_height(dialog_));auto *cr=cairo_create(surface);gtk_widget_draw(dialog_,cr);cairo_destroy(cr);writeSurface(surface,out/"unified-editor.png");gtk_widget_destroy(dialog_);dialog_=nullptr;
         std::cout<<"PASS unified stock startup, source controls, five preview modes, test livery, UV template, car switching and export/reimport\n";
     }
     // Actual widget signal path, used by the packaged GUI smoke check.
@@ -816,7 +878,7 @@ public:
         auto templatePath=output.parent_path()/(output.filename().u8string()+"-template");saveCarTemplateTo(templatePath);auto templateCheck=loadCarTemplate(templatePath);require(templateCheck.manifest.at("import_recipe").is_object()&&templateCheck.manifest.at("source_sha256").get<std::string>().size()==64,"Imported car template recipe missing");require(!templateCheck.manifest.contains("source_path")&&!templateCheck.manifest.contains("source_glb"),"Template stored a source path or GLB");
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(fields_[1]),gtk_spin_button_get_value(GTK_SPIN_BUTTON(fields_[1]))+.05);require(mod_.cars.at(currentCar_)->changed(),"GUI edit did not reach writer");mod_.exportCopy(output,extraFiles());
         for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}
-        auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(dialog_),gtk_widget_get_allocated_height(dialog_));auto *cr=cairo_create(surface);gtk_widget_draw(dialog_,cr);cairo_destroy(cr);cairo_surface_write_to_png(surface,(output.u8string()+".png").c_str());cairo_surface_destroy(surface);
+        auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(dialog_),gtk_widget_get_allocated_height(dialog_));auto *cr=cairo_create(surface);gtk_widget_draw(dialog_,cr);cairo_destroy(cr);writeSurface(surface,fs::u8path(output.u8string()+".png"));
         gtk_widget_destroy(dialog_);dialog_=nullptr;}
 };
 }

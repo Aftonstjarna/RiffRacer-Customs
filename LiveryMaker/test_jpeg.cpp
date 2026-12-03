@@ -47,7 +47,27 @@ int main() {
                 "JPEG was not converted to PNG");
         auto roundtrip = textures::decodePNG(png);
         require(roundtrip.width == width && roundtrip.height == height, "PNG round trip changed dimensions");
-        std::cout << "PASS embedded JPEG decode and PNG conversion\n";
+        auto rejects = [](const Bytes &bad, const char *label) {
+            bool failed = false;
+            try { (void)importer::decodeJPEG(bad); } catch (const std::exception &) { failed = true; }
+            require(failed, label);
+        };
+        Bytes truncated(jpeg.begin(), jpeg.begin() + jpeg.size() / 2);
+        rejects(truncated, "Truncated JPEG was accepted");
+        // Oversized SOF0 header (8193x8193) must be rejected right after jpeg_read_header.
+        Bytes oversized = jpeg;
+        bool patched = false;
+        for (size_t i = 2; i + 8 < oversized.size(); i++) {
+            if (oversized[i] == 0xff && oversized[i + 1] == 0xc0) {
+                oversized[i + 5] = 0x20; oversized[i + 6] = 0x01; // height = 8193
+                oversized[i + 7] = 0x20; oversized[i + 8] = 0x01; // width = 8193
+                patched = true;
+                break;
+            }
+        }
+        require(patched, "Could not locate SOF0 marker in test JPEG");
+        rejects(oversized, "Oversized JPEG was accepted");
+        std::cout << "PASS embedded JPEG decode, PNG conversion and rejection checks\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << "\n";

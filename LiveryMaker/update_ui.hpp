@@ -4,6 +4,7 @@
 // to a temporary file, checked against the release SHA-256, and only then
 // installed. Failures leave the running editor untouched.
 #include "settings.hpp"
+#include "surface_io.hpp"
 #include <gtk/gtk.h>
 #include <curl/curl.h>
 #include <curl/urlapi.h>
@@ -201,6 +202,7 @@ struct TempDirectory {
     fs::path path;
     bool keep = false;
     TempDirectory() {
+#ifdef _WIN32
         GError *error = nullptr;
         gchar *directory = g_dir_make_tmp("RiffRacer-Customs-update-XXXXXX", &error);
         if (!directory) {
@@ -210,10 +212,22 @@ struct TempDirectory {
         }
         path = fs::u8path(directory);
         g_free(directory);
-#ifndef _WIN32
+#else
+        auto cache = fs::u8path(g_get_user_cache_dir());
+        fs::create_directories(cache);
+        auto pattern = (cache / "RiffRacer-Customs-update-XXXXXX").u8string();
+        std::vector<char> name(pattern.begin(), pattern.end());
+        name.push_back(0);
+        char *directory = mkdtemp(name.data());
+        require(directory != nullptr, "Cannot create update temporary folder");
+        path = fs::u8path(directory);
         std::error_code permission;
         fs::permissions(path, fs::perms::owner_all, fs::perm_options::replace, permission);
-        require(!permission, "Cannot protect update temporary folder: " + permission.message());
+        if (permission) {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+            throw std::runtime_error("Cannot protect update temporary folder: " + permission.message());
+        }
 #endif
     }
     ~TempDirectory() {
@@ -263,26 +277,40 @@ inline void downloadTo(const std::string &url, const fs::path &path, unsigned lo
     require(std::fclose(file) == 0, "Cannot finish writing the download");
 }
 
-inline std::string fileSha256(const fs::path &path) {
-    std::ifstream input(path, std::ios::binary);
-    require(bool(input), "Cannot read the downloaded package");
+inline std::string streamSha256(FILE *input) {
+    require(std::fseek(input, 0, SEEK_SET) == 0, "Cannot seek the downloaded package");
     EVP_MD_CTX *context = EVP_MD_CTX_new();
     require(context != nullptr, "Cannot initialize SHA-256");
     std::array<unsigned char, 32> digest{};
     unsigned length = 0;
     bool ok = EVP_DigestInit_ex(context, EVP_sha256(), nullptr) == 1;
     std::array<char, 65536> block{};
-    while (ok && input) {
-        input.read(block.data(), block.size());
-        auto count = input.gcount();
-        if (count > 0) ok = EVP_DigestUpdate(context, block.data(), size_t(count)) == 1;
-    }
-    ok = ok && input.eof() && EVP_DigestFinal_ex(context, digest.data(), &length) == 1 && length == 32;
+    size_t count;
+    while (ok && (count = std::fread(block.data(), 1, block.size(), input)) > 0)
+        ok = EVP_DigestUpdate(context, block.data(), count) == 1;
+    ok = ok && !std::ferror(input) && EVP_DigestFinal_ex(context, digest.data(), &length) == 1 && length == 32;
     EVP_MD_CTX_free(context);
     require(ok, "Cannot hash the downloaded package");
     std::ostringstream out;
     for (auto byte : digest) out << std::hex << std::setw(2) << std::setfill('0') << unsigned(byte);
     return out.str();
+}
+
+inline std::string fileSha256(const fs::path &path) {
+#ifdef _WIN32
+    FILE *file = _wfopen(path.wstring().c_str(), L"rb");
+#else
+    FILE *file = std::fopen(path.c_str(), "rb");
+#endif
+    require(file != nullptr, "Cannot read the downloaded package");
+    try {
+        auto hash = streamSha256(file);
+        std::fclose(file);
+        return hash;
+    } catch (...) {
+        std::fclose(file);
+        throw;
+    }
 }
 
 inline void relaunch(const fs::path &program) {
@@ -308,7 +336,7 @@ inline fs::path editorPath() {
 }
 #endif
 
-inline void installPackage(const fs::path &package, const std::string &version) {
+inline void installPackage(const fs::path &package, const std::string &version, const std::string &expected) {
 #if defined(_WIN32)
     auto executable = editorPath();
     auto directory = executable.parent_path();
@@ -322,6 +350,7 @@ $package=$env:CUSTOMS_UPDATE_PACKAGE
 $destination=$env:CUSTOMS_UPDATE_DESTINATION
 $executable=$env:CUSTOMS_UPDATE_EXECUTABLE
 $version=$env:CUSTOMS_UPDATE_VERSION
+$expected=$env:CUSTOMS_UPDATE_SHA256
 $result=$env:CUSTOMS_UPDATE_RESULT
 $helper=$MyInvocation.MyCommand.Path
 function Write-Result([string]$text){New-Item -ItemType Directory -Force (Split-Path -Parent $result)|Out-Null;Set-Content -LiteralPath $result -Value $text -Encoding UTF8}
@@ -329,18 +358,20 @@ $stage=Join-Path (Split-Path -Parent $destination) ('customs-update-'+[guid]::Ne
 $backup=$destination+'.old-'+$pidToWait
 try{
   try{Wait-Process -Id $pidToWait -Timeout 120 -ErrorAction Stop}catch{}
+  if((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'The update package changed before installation.'}
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $zip=[System.IO.Compression.ZipFile]::OpenRead($package)
   try{
     foreach($entry in $zip.Entries){
       $name=$entry.FullName.Replace('\','/')
-      if($name.StartsWith('/') -or $name -match '(^|/)\.\.(/|$)'){throw 'The update package contains an unsafe path.'}
+      if($name.StartsWith('/') -or $name.Contains(':') -or $name -match '(^|/)\.\.(/|$)'){throw 'The update package contains an unsafe path.'}
     }
   }finally{$zip.Dispose()}
   Expand-Archive -LiteralPath $package -DestinationPath $stage -Force
   $files=@(Get-ChildItem -LiteralPath $stage -File)
   $folders=@(Get-ChildItem -LiteralPath $stage -Directory)
   if($files.Count -ne 0 -or $folders.Count -ne 1){throw 'The update package does not contain exactly one application folder.'}
+  if(!(Test-Path -LiteralPath (Join-Path $folders[0].FullName (Split-Path -Leaf $executable)) -PathType Leaf)){throw 'The update package does not contain the application executable.'}
   if(Test-Path -LiteralPath $backup){throw 'A previous update left '+$backup+'; remove it and try again.'}
   Move-Item -LiteralPath $destination -Destination $backup -ErrorAction Stop
   try{
@@ -387,6 +418,7 @@ try{
     setEnvironment("CUSTOMS_UPDATE_DESTINATION", directory.u8string());
     setEnvironment("CUSTOMS_UPDATE_EXECUTABLE", executable.u8string());
     setEnvironment("CUSTOMS_UPDATE_VERSION", version);
+    setEnvironment("CUSTOMS_UPDATE_SHA256", expected);
     setEnvironment("CUSTOMS_UPDATE_RESULT", result);
     auto scriptPath = script.u8string();
     auto powershellPath = powershell.u8string();
@@ -400,7 +432,8 @@ try{
     bool ok = g_spawn_async(workingDirectory.c_str(), argv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr,
                             nullptr, &error);
     for (const char *name : {"CUSTOMS_UPDATE_PID", "CUSTOMS_UPDATE_PACKAGE", "CUSTOMS_UPDATE_DESTINATION",
-                             "CUSTOMS_UPDATE_EXECUTABLE", "CUSTOMS_UPDATE_VERSION", "CUSTOMS_UPDATE_RESULT"})
+                             "CUSTOMS_UPDATE_EXECUTABLE", "CUSTOMS_UPDATE_VERSION", "CUSTOMS_UPDATE_SHA256",
+                             "CUSTOMS_UPDATE_RESULT"})
         g_unsetenv(name);
     std::string message = error ? error->message : "Cannot start the update helper";
     if (error) g_error_free(error);
@@ -434,8 +467,22 @@ try{
             }
         }
         require(source.eof(), "Cannot read the complete downloaded package");
-        require(fsync(descriptor) == 0, "Cannot flush the update package");
         require(fchmod(descriptor, 0755) == 0, "Cannot set update package permissions");
+        require(fsync(descriptor) == 0, "Cannot flush the update package");
+        int duplicate = dup(descriptor);
+        require(duplicate >= 0, "Cannot read the update package");
+        FILE *verified = fdopen(duplicate, "rb");
+        if (!verified) close(duplicate);
+        require(verified != nullptr, "Cannot read the update package");
+        std::string actual;
+        try {
+            actual = streamSha256(verified);
+            std::fclose(verified);
+        } catch (...) {
+            std::fclose(verified);
+            throw;
+        }
+        require(lowerHex(actual) == expected, "The update package changed before installation");
         int closed = close(descriptor);
         descriptor = -1;
         require(closed == 0, "Cannot finish the update package");
@@ -624,35 +671,23 @@ inline void installWorker(std::shared_ptr<State> state) {
             fs::remove(package, ignored);
             require(false, "The downloaded update did not match the release checksum");
         }
-        require(lowerHex(fileSha256(package)) == expected,
-                "The downloaded update changed before installation");
         {
             std::lock_guard<std::mutex> lock(state->mutex);
             state->stage = Stage::Installing;
             state->message = "Installing " + release.version + ". Riff Racer Customs will restart.";
             state->percent = -1;
         }
-        installPackage(package, release.version);
+        installPackage(package, release.version, expected);
 #ifdef _WIN32
         // The PowerShell helper owns the package and script until it exits.
         if (temporary) temporary->keep = true;
 #endif
         setStage(state, Stage::Installed, "Installed " + release.version + ". Riff Racer Customs is restarting.");
     } catch (const std::exception &error) {
-        Stage stage;
-        {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            stage = state->stage;
-        }
         std::string message = error.what();
         std::error_code ignored;
         if (!package.empty()) {
-            if (stage == Stage::Installing && fs::exists(package, ignored)) {
-                if (temporary) temporary->keep = true;
-                message += " The verified package is saved at " + package.u8string() + ".";
-            } else {
-                fs::remove(package, ignored);
-            }
+            fs::remove(package, ignored);
         }
         if (canceled(state)) {
             setStage(state, Stage::Ready, "Update canceled; the installed editor is unchanged.");
@@ -724,8 +759,12 @@ public:
         auto *cr = cairo_create(surface);
         gtk_widget_draw(dialog_, cr);
         cairo_destroy(cr);
-        require(cairo_surface_write_to_png(surface, png.u8string().c_str()) == CAIRO_STATUS_SUCCESS,
-                "Cannot write the update dialog preview");
+        try {
+            saveSurface(surface, png);
+        } catch (...) {
+            cairo_surface_destroy(surface);
+            throw;
+        }
         cairo_surface_destroy(surface);
         closeDialog();
     }

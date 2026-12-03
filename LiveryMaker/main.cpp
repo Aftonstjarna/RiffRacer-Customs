@@ -4,13 +4,92 @@
 #include <memory>
 using namespace livery;
 static std::string dialogPath(GtkWidget *chooser){auto *value=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));std::string result=value?value:"";g_free(value);return result;}
-static void saveSurface(cairo_surface_t *surface,const fs::path &path) {
-    Bytes bytes;
-    auto status=cairo_surface_write_to_png_stream(surface,+[](void *closure,const unsigned char *data,unsigned length) {
-        try {auto &out=*static_cast<Bytes*>(closure);out.insert(out.end(),data,data+length);return CAIRO_STATUS_SUCCESS;}
-        catch(...) {return CAIRO_STATUS_WRITE_ERROR;}
-    },&bytes);
-    require(status==CAIRO_STATUS_SUCCESS,"Cannot encode PNG surface");write(path,bytes);
+static Bytes syntheticSmokeArchive() {
+    auto cfgTable=[](const std::string &name,Json children){return Json{{"name",name},{"hash",configNameHash(name)},{"type",2},{"value",std::move(children)}};};
+    auto rgbTable=[&](const std::string &name,float r,float g,float b){return cfgTable(name,Json::array({configScalar("",r),configScalar("",g),configScalar("",b)}));};
+    auto paintCfg=configEncode(Json::array({cfgTable("Paints",Json::array({cfgTable("alf",Json::array({cfgTable("",Json::array({
+        configScalar("packName","alfPack1"),configScalar("livery",0.0f),
+        rgbTable("col0",200,40,40),rgbTable("col1",160,20,20),rgbTable("col2",120,10,10),
+        rgbTable("specCol",255,255,255),rgbTable("alloysCol0",180,180,180),rgbTable("alloysCol1",90,90,90),
+        configScalar("packPrice",0.0f)
+    }))}))}))}));
+    auto vehicleSelectCfg=configEncode(Json::array({cfgTable("carNames",Json::array({configScalar("","alf")}))}));
+    auto unlocksCfg=configEncode(Json::array({
+        cfgTable("carNames",Json::array({configScalar("","alf")})),
+        cfgTable("carUnlocks",Json::array({cfgTable("",Json::array({configScalar("unlockedAtStart",1.0f)}))}))
+    }));
+    Bytes lua{0x1b,'L','u','a',0x51,0,1,4,4,4,4,0};
+    for(int i=0;i<3;i++)put32(lua,0);
+    lua.push_back(0);lua.push_back(0);lua.push_back(0);lua.push_back(3);
+    put32(lua,1);put32(lua,0x0080001e);put32(lua,0);
+    lua.resize(lua.size()+16,0);
+    Bytes tokens;
+    for(uint32_t v:{3u,2u,1u,4u,2u,0u})put32(tokens,v);
+    append(tokens,"cars");
+    tokens.resize(tokens.size()+1024,0);
+    tokens.push_back(0);append(tokens,"car_alf");tokens.push_back(0);
+    tokens.push_back(0);append(tokens,"alfpack1");tokens.push_back(0);
+    Bytes strings;
+    for(uint32_t v:{3u,2u})put32(strings,v);
+    for(const char *s:{"Pulse","Arctic"}){size_t len=std::strlen(s);put32(strings,uint32_t(len));for(size_t i=0;i<len;i++)put16(strings,static_cast<unsigned char>(s[i]));}
+    Texture decal{"alf_01","DXT5",8,8,2,4,0,Bytes(128+64+16+16+16)};
+    std::memcpy(decal.dds.data(),"DDS ",4);set32(decal.dds,4,124);set32(decal.dds,12,8);set32(decal.dds,16,8);set32(decal.dds,28,4);set32(decal.dds,76,32);set32(decal.dds,80,4);std::memcpy(decal.dds.data()+84,"DXT5",4);
+    Bytes batch;
+    for(uint32_t v:{0x54424154u,0xffeeu,4u,59u,1u,7u,uint32_t(decal.dds.size()),0u,0u,uint32_t(decal.dds.size()),8u,8u,2u})put32(batch,v);
+    append(batch,"alf_01");batch.push_back(0);batch.insert(batch.end(),decal.dds.begin(),decal.dds.end());
+    Bytes model(1038,0);
+    std::memcpy(model.data(),"EADB",4);
+    set32(model,4,38);set32(model,8,1);set32(model,12,1);set32(model,16,0);set32(model,20,2);set32(model,24,1);
+    set32(model,68,128);set32(model,72,592);set32(model,76,592);set32(model,84,904);set32(model,88,952);set32(model,92,960);set32(model,96,1032);
+    std::memcpy(model.data()+128,"carpaint",8);
+    auto writeFloat=[&](size_t at,float v){uint32_t bits;std::memcpy(&bits,&v,4);set32(model,at,bits);};
+    auto writeU16=[&](size_t at,uint16_t v){model.at(at)=uint8_t(v&255);model.at(at+1)=uint8_t((v>>8)&255);};
+    auto writeNode=[&](size_t at,const char *name,float tx,float ty,float tz,uint32_t firstLink){
+        std::memcpy(model.data()+at,name,std::strlen(name));
+        const float m[12]={1,0,0,0,1,0,0,0,1,tx,ty,tz};
+        for(int i=0;i<12;i++)writeFloat(at+32+i*4,m[i]);
+        set32(model,at+120,firstLink);
+    };
+    writeNode(592,"body",0,0,0,0);
+    writeNode(748,"node_window",0,0.5f,0,2);
+    set32(model,904,0);set32(model,908,24);set32(model,912,0);set32(model,916,3);set32(model,920,0);set32(model,924,3);
+    writeU16(952,0);writeU16(954,0xffff);writeU16(956,0xffff);writeU16(958,0xffff);
+    const float verts[3][3]={{-1.0f,0.0f,-2.0f},{1.0f,0.0f,-2.0f},{0.0f,1.0f,2.0f}};
+    const uint16_t uvs[3][2]={{0,0},{0x3c00,0},{0x3800,0x3c00}};
+    for(int i=0;i<3;i++){
+        size_t at=960+size_t(i)*24;
+        writeFloat(at,verts[i][0]);writeFloat(at+4,verts[i][1]);writeFloat(at+8,verts[i][2]);
+        writeU16(at+12,0);writeU16(at+14,0x3c00);writeU16(at+16,0);
+        writeU16(at+20,uvs[i][0]);writeU16(at+22,uvs[i][1]);
+    }
+    writeU16(1032,0);writeU16(1034,1);writeU16(1036,2);
+    const std::vector<std::pair<std::string,Bytes>> entries{
+        {"strings/tokens.dat",tokens},{"strings/cars/us.str",strings},
+        {"scripts/config/vehicleSelect.cfg",vehicleSelectCfg},
+        {"scripts/config/paint_PC.cfg",paintCfg},{"scripts/config/paint_PC.luac",lua},
+        {"scripts/config/unlocks_pc.cfg",unlocksCfg},{"scripts/config/unlocks_pc.luac",lua},
+        {"graphics/vehicles/decals/alf_01/batchTextures.brres",batch},
+        {"graphics/vehicles/alf/lod0_livery.bdae",model},{"graphics/vehicles/alf/nodes.bdae",model}
+    };
+    struct Rec {std::string name;uint32_t crc,size,local;};
+    Bytes zip;std::vector<Rec> recs;
+    for(const auto &entry:entries){
+        Rec r{entry.first,uint32_t(crc32(0,entry.second.data(),entry.second.size())),uint32_t(entry.second.size()),uint32_t(zip.size())};
+        put32(zip,0x04034b50);put16(zip,20);put16(zip,0);put16(zip,0);put16(zip,0);put16(zip,33);
+        put32(zip,r.crc);put32(zip,r.size);put32(zip,r.size);put16(zip,uint32_t(r.name.size()));put16(zip,0);
+        append(zip,r.name);zip.insert(zip.end(),entry.second.begin(),entry.second.end());
+        recs.push_back(std::move(r));
+    }
+    uint32_t central=uint32_t(zip.size());
+    for(const auto &r:recs){
+        put32(zip,0x02014b50);put16(zip,20);put16(zip,20);put16(zip,0);put16(zip,0);put16(zip,0);put16(zip,33);
+        put32(zip,r.crc);put32(zip,r.size);put32(zip,r.size);put16(zip,uint32_t(r.name.size()));
+        put16(zip,0);put16(zip,0);put16(zip,0);put16(zip,0);put32(zip,0);put32(zip,r.local);append(zip,r.name);
+    }
+    uint32_t centralSize=uint32_t(zip.size())-central;
+    put32(zip,0x06054b50);put16(zip,0);put16(zip,0);put16(zip,uint32_t(recs.size()));put16(zip,uint32_t(recs.size()));
+    put32(zip,centralSize);put32(zip,central);put16(zip,0);
+    return zip;
 }
 #ifdef _WIN32
 #include <glib/gwin32.h>
@@ -325,16 +404,24 @@ int main(int argc,char **argv) {
             std::cout<<"PASS imported mod GUI edit/export\n";return 0;
         }
         if(argc==3 && std::string(argv[1])=="--smoke-package") {
-            gtk_init(&argc,&argv);App app;app.build();
-            while(gtk_events_pending()){gtk_main_iteration();}
-            auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,gtk_widget_get_allocated_width(app.window),gtk_widget_get_allocated_height(app.window));
-            auto *cr=cairo_create(surface);gtk_widget_draw(app.window,cr);cairo_destroy(cr);
-            saveSurface(surface,fs::u8path(argv[2]));cairo_surface_destroy(surface);
-            auto *chooser=gtk_file_chooser_dialog_new("Package test",GTK_WINDOW(app.window),GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,nullptr);
-            gtk_widget_show_all(chooser);while(gtk_events_pending()){gtk_main_iteration();}gtk_widget_destroy(chooser);
-            auto *color=gtk_color_chooser_dialog_new("Color test",GTK_WINDOW(app.window));gtk_widget_show_all(color);
-            while(gtk_events_pending()){gtk_main_iteration();}gtk_widget_destroy(color);
-            std::cout<<"PASS packaged GTK window, file chooser, color chooser and PNG output\n";return 0;
+            gtk_init(&argc,&argv);
+            struct SmokeTemp {
+                fs::path dir;
+                SmokeTemp(){
+                    for(unsigned attempt=0;attempt<100;attempt++){
+                        auto candidate=fs::temp_directory_path()/("customs-smoke-"+newPackageId());
+                        std::error_code ec;
+                        if(fs::create_directory(candidate,ec)){dir=candidate;return;}
+                    }
+                    throw std::runtime_error("Cannot create package smoke directory");
+                }
+                ~SmokeTemp(){if(!dir.empty()){std::error_code ignored;fs::remove_all(dir,ignored);}}
+            } temp;
+            auto zipPath=temp.dir/"vfs.zip";
+            write(zipPath,syntheticSmokeArchive());
+            Archive stock(zipPath.u8string());
+            AttachmentEditor(stock,{}).smokePackage(fs::u8path(argv[2]));
+            std::cout<<"PASS packaged AttachmentEditor window, file chooser, color chooser and PNG output\n";return 0;
         }
         if(argc==4 && std::string(argv[1])=="--smoke-livery-preview") {
             gtk_init(&argc,&argv);App app;app.build();app.load(argv[2],false);

@@ -58,5 +58,17 @@ int main(){fs::path root;try{
  Origin explicitId({},"explicit-uncompleted");explicitId.setOverwrite(false);explicitId.setMapping("alf","bui");publishMod(files,Json::object(),root/"explicit-id",explicitId);require(Origin(read((root/"explicit-id/origin.txt").u8string())).packageId()=="explicit-uncompleted","Origin object overload lost generated identity");
  Origin cfgOnly;cfgOnly.complete({{"scripts/config/paint_pc.cfg",{1}}});require(cfgOnly.mappings().empty(),"Shared configuration inferred unedited cars");
  require(!fs::exists(root/"separate/vfs.dat")&&!fs::exists(root/"separate/vfs.zip")&&fs::is_directory(root/"separate/assets"),"Export is not loose assets");
+ auto paintDir=root/"paint-only";auto paintMeta=publishPaintMod({{"graphics/vehicles/decals/alf_01/batchtextures.brres",{7}}},Json::object(),paintDir);
+ require(paintMeta.value("tool","")=="reriff-livery-maker-v2"&&paintMeta.value("format","")=="loose-v1"&&!paintMeta.contains("origin_sha256")&&!fs::exists(paintDir/"origin.txt"),"Paint-only metadata mismatch");
+ verifyOwnedMod(paintDir);
+ publishPaintMod({{"graphics/vehicles/decals/alf_01/batchtextures.brres",{8}}},Json::object(),paintDir);verifyOwnedMod(paintDir);
+ refuses([&]{publishPaintMod({{"graphics/vehicles/decals/alf_01/batchtextures.brres",{9}}},Json::object(),root/"separate");});
+ // Backward-compatibility: previously exported v1 loose paint folders still verify and can be replaced.
+ auto legacyPaint=root/"legacy-paint-v1";fs::create_directories(legacyPaint/"assets/graphics/vehicles/decals/alf_01");
+ write(legacyPaint/"assets/graphics/vehicles/decals/alf_01/batchtextures.brres",{4});
+ save(legacyPaint/"livery-maker.json",{{"tool","reriff-livery-maker-v1"},{"resources",Json::array({{{"path","graphics/vehicles/decals/alf_01/batchtextures.brres"},{"sha256",sha({4})}}})}});
+ verifyOwnedMod(legacyPaint);
+ publishPaintMod({{"graphics/vehicles/decals/alf_01/batchtextures.brres",{5}}},Json::object(),legacyPaint);
+ require(loadJson(legacyPaint/"livery-maker.json").value("tool","")=="reriff-livery-maker-v2"&&loadJson(legacyPaint/"livery-maker.json").value("format","")=="loose-v1","Legacy paint-only upgrade failed");
  fs::remove_all(root);std::cout<<"PASS origin policy editing, stable identity, explicit donors, legacy completion, receipt protection and loose export\n";return 0;
 }catch(const std::exception &e){if(!root.empty())fs::remove_all(root);std::cerr<<e.what()<<'\n';return 1;}}

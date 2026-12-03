@@ -386,7 +386,9 @@ cars using the remembered game folder. On the first run, choose the game folder.
 The old standalone paint window is no longer part of the normal interface.
 
 The top row contains **Open game folder**, **Import mod folder**, **Import mod
-ZIP**, **Stock cars / new mod**, and **Updates…** at the right. Opening a
+ZIP**, **Stock cars / new mod**, **Import 3D model**, **Tools** (with
+**Rebuild car from template** and **Merge livery mods**), and **Updates…** at
+the right. Opening a
 different source replaces the current session after prompting about any
 unexported changes. Window size and
 maximized state carry over. Importing no longer opens a second editor window.
@@ -566,7 +568,7 @@ replaces the default pack.
 
 Livery-only mods that assign a new decal to different paints each contain the
 full paint configuration, so installing two independently makes the later
-config replace the earlier one. Use **Merge livery mods** in the main window,
+config replace the earlier one. Use **Tools → Merge livery mods** in the main window,
 choose each livery-only mod folder, then choose a new output folder. The merge
 takes each mod's selected paint pack and decal, rebuilds one paint config/Lua
 from the stock tables, and combines the string and decal assets into a single
@@ -584,7 +586,7 @@ GLB itself are deliberately not stored.
 
 **Apply appearance template…** reapplies only the saved paint, livery, unlock,
 name, HUD and attachment changes to the same authored car without needing the
-source model. **Rebuild car from template** in the main window asks for the
+source model. **Tools → Rebuild car from template** in the main window asks for the
 source GLB, verifies its SHA-256, lets you choose a new detail level, and then
 reapplies the saved appearance. The chosen GLB path is used only for that
 rebuild and is not written into the template or package.

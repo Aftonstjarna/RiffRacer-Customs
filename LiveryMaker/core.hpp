@@ -402,10 +402,12 @@ inline void verifyOwnedMod(const fs::path &dest) {
     auto owner=loadJson(dest/"livery-maker.json");auto tool=owner.value("tool","");
     std::set<std::string> allowed{"livery-maker.json"},directories;
     if(owner.contains("origin_sha256")){allowed.insert("origin.txt");require(!isOutputLink(dest/"origin.txt") && sha(read((dest/"origin.txt").u8string()))==owner.at("origin_sha256"),"Owned origin metadata changed or is missing");}
-    if(tool=="reriff-livery-maker-v1") {
+    bool legacyVfs=tool=="reriff-livery-maker-v1" && (owner.contains("dat_sha256") || owner.contains("zip_sha256"));
+    bool loosePaintV1=tool=="reriff-livery-maker-v1" && !legacyVfs && owner.contains("resources");
+    if(legacyVfs) {
         allowed.insert("vfs.dat");allowed.insert("vfs.zip");
     } else {
-        require(tool=="reriff-livery-maker-v2" && owner.value("format","")=="loose-v1","Unknown ownership record");
+        require((tool=="reriff-livery-maker-v2" && owner.value("format","")=="loose-v1") || loosePaintV1,"Unknown ownership record");
         require(owner.at("resources").is_array() && !owner.at("resources").empty(),"Missing owned resources");
         for(const auto &item:owner.at("resources")) {
             auto name=item.at("path").get<std::string>();resourcePath(name);
@@ -439,7 +441,7 @@ inline void verifyOwnedMod(const fs::path &dest) {
         else {require(entry.is_regular_file() && allowed.count(name),"Output contains unrelated files");seen.insert(name);}
     }
     require(seen==allowed,"Owned files are missing");
-    if(tool=="reriff-livery-maker-v1") {
+    if(legacyVfs) {
         require(sha(read((dest/"vfs.dat").u8string()))==owner.at("dat_sha256") && sha(read((dest/"vfs.zip").u8string()))==owner.at("zip_sha256"),"Owned mod has been modified externally");
     } else for(const auto &item:owner.at("resources"))require(sha(read((dest/"assets"/fs::u8path(item.at("path").get<std::string>())).u8string()))==item.at("sha256"),"Owned asset has been modified externally");
 }
@@ -628,11 +630,11 @@ inline Json publishPaintMod(const std::map<std::string,Bytes> &files,Json metada
     require(!assets.empty() && assets.size()<0x3fff,"Invalid resource count");
     for(const auto &entry:assets){resourcePath(entry.first);require(entry.second.size()<256*1024*1024,"Resource too large");}
     if(fs::exists(dest)) {
-        require(fs::is_directory(dest)&&!isOutputLink(dest),"Output is not a real directory");
-        require(!isOutputLink(dest/"livery-maker.json")&&fs::is_regular_file(dest/"livery-maker.json"),"Refusing to overwrite an unrelated folder");
-        auto owner=loadJson(dest/"livery-maker.json");require(owner.value("tool","")=="reriff-livery-maker-v1","Refusing to overwrite a non-paint mod folder");require(!fs::exists(dest/"vfs.dat")&&!fs::exists(dest/"vfs.zip"),"Refusing to overwrite a full mod package");
+        verifyOwnedMod(dest);
+        auto owner=loadJson(dest/"livery-maker.json");
+        require(!fs::exists(dest/"origin.txt")&&!owner.contains("origin_sha256")&&!fs::exists(dest/"vfs.dat")&&!fs::exists(dest/"vfs.zip"),"Refusing to overwrite a full mod package");
     }
-    metadata["tool"]="reriff-livery-maker-v1";metadata.erase("format");metadata.erase("dat_sha256");metadata.erase("zip_sha256");
+    metadata["tool"]="reriff-livery-maker-v2";metadata["format"]="loose-v1";metadata.erase("origin_sha256");metadata.erase("dat_sha256");metadata.erase("zip_sha256");
     metadata["resources"]=Json::array();metadata["sibling_resource_conflicts"]=Json::array();
     for(const auto &entry:assets){metadata["resources"].push_back({{"path",entry.first},{"sha256",sha(entry.second)}});for(const auto &conflict:conflicts(dest.parent_path(),dest,entry.first))metadata["sibling_resource_conflicts"].push_back(conflict);}
     fs::create_directories(dest.parent_path());auto stage=dest;stage+=".staging-"+std::to_string(processId());auto backup=dest;backup+=".previous-"+std::to_string(processId());
@@ -640,7 +642,7 @@ inline Json publishPaintMod(const std::map<std::string,Bytes> &files,Json metada
     bool moved=false;
     try {
         for(const auto &entry:assets){auto path=stage/"assets"/fs::u8path(entry.first);fs::create_directories(path.parent_path());write(path,entry.second);}
-        save(stage/"livery-maker.json",metadata);
+        save(stage/"livery-maker.json",metadata);verifyOwnedMod(stage);
         if(fs::exists(dest)){fs::rename(dest,backup);moved=true;}
         fs::rename(stage,dest);if(moved){std::error_code ignored;fs::remove_all(backup,ignored);}
     } catch(...) { std::error_code ignored;if(moved&&!fs::exists(dest,ignored))fs::rename(backup,dest,ignored);fs::remove_all(stage,ignored);throw; }

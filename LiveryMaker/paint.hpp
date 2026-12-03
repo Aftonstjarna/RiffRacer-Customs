@@ -8,7 +8,7 @@ class PaintConfig {
     Bytes original_, current_, lua_;
     std::map<std::pair<std::string,size_t>,int> prices_;
     std::vector<PaintSelection> selections_;
-    uint32_t nodes_,strings_;
+    uint32_t nodes_; size_t strings_;
     void initialize() {
         require(current_.size()>=20,"Truncated paint config");
         nodes_=u32(current_,12);
@@ -148,7 +148,7 @@ public:
         put32(out,constantCount);out.insert(out.end(),lua_.begin()+constantsAt+4,lua_.begin()+end);
         out.insert(out.end(),extraConstants.begin(),extraConstants.end());out.insert(out.end(),lua_.begin()+end,lua_.end());return out;
     }
-    int price(const PaintSelection &p)const{auto found=prices_.find({p.car,p.packIndex});if(found!=prices_.end())return found->second;auto v=get(p,"packPrice",1);return v.empty()?0:int(v[0]);}
+    int price(const PaintSelection &p)const{auto found=prices_.find({p.car,p.packIndex});if(found!=prices_.end())return found->second;auto v=get(p,"packPrice",1);if(v.empty())return 0;require(std::isfinite(v[0]) && double(v[0])>=double(INT32_MIN) && double(v[0])<=double(INT32_MAX),"Invalid paint price");return int(v[0]);}
     void setPrice(const PaintSelection&p,int value){require(value>=0&&value<=10000000,"Paint price must be 0–10,000,000");prices_[{p.car,p.packIndex}]=value;}
     std::map<std::string,Bytes> files() const {
         auto cfg=current_,lua=luaBytes();if(!prices_.empty()){

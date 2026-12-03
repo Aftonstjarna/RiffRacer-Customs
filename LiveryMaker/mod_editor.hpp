@@ -149,7 +149,9 @@ public:
         // Refresh known editor ownership hashes rather than keeping stale claims.
         auto owner=exported.find("livery-maker.json");
         if(owner!=exported.end()){
-            auto j=Json::parse(owner->second);require(j.value("tool","")=="reriff-livery-maker-v2","Unsupported ownership metadata");
+            auto j=Json::parse(owner->second);auto tool=j.value("tool","");
+            require(tool=="reriff-livery-maker-v2" || (tool=="reriff-livery-maker-v1" && !j.contains("dat_sha256") && !j.contains("zip_sha256")),"Unsupported ownership metadata");
+            j["tool"]="reriff-livery-maker-v2";j["format"]="loose-v1";
             for(const auto &f:exported)if(lower(f.first)=="origin.txt")j["origin_sha256"]=sha(f.second);
             j["resources"]=Json::array();for(const auto &f:exported)if(f.first.rfind("assets/",0)==0)j["resources"].push_back({{"path",f.first.substr(7)},{"sha256",sha(f.second)}});
             auto s=j.dump(2)+"\n";owner->second=Bytes(s.begin(),s.end());

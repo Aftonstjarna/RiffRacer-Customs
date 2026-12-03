@@ -1,7 +1,7 @@
 #pragma once
 #include "paint.hpp"
 #include "car_hud_preview.hpp"
-#include <cairo.h>
+#include "surface_io.hpp"
 namespace livery {
 struct PreviewProjection {
     double scale=0,cx=0,cy=0,yaw=0,pitch=0;
@@ -12,7 +12,7 @@ struct PreviewProjection {
         return {cx+x*scale,cy-y*scale};
     }
     V screenDelta(double x,double y) const {
-        require(scale>1e-12,"Preview projection has no scale");
+        if(!std::isfinite(scale)||scale<=1e-12||!std::isfinite(x)||!std::isfinite(y))return {};
         return {F((std::cos(yaw)*x-std::sin(pitch)*std::sin(yaw)*y)/scale),
                 F(-std::cos(pitch)*y/scale),
                 F((std::sin(yaw)*x+std::sin(pitch)*std::cos(yaw)*y)/scale)};
@@ -21,25 +21,29 @@ struct PreviewProjection {
 struct PreviewHit {
     int width=0,height=0;double scale=1,offsetX=0,offsetY=0;std::vector<double> depth;
     V point(const PreviewProjection &projection,double x,double y)const{
-        int ix=int(std::floor((x-offsetX)/scale)),iy=int(std::floor((y-offsetY)/scale));double z=0;
+        if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(scale)||scale<=0)return {};
+        double px=std::floor((x-offsetX)/scale),py=std::floor((y-offsetY)/scale);
+        int ix=px>=0&&px<width?int(px):-1,iy=py>=0&&py<height?int(py):-1;double z=0;
         if(ix>=0&&iy>=0&&ix<width&&iy<height&&!depth.empty()){double sample=depth.at(size_t(iy)*width+ix);if(sample>-1e29)z=sample;}
         auto v=projection.screenDelta(x-projection.cx,y-projection.cy);
         return {F(v.x-std::sin(projection.yaw)*std::cos(projection.pitch)*z),F(v.y+std::sin(projection.pitch)*z),F(v.z+std::cos(projection.yaw)*std::cos(projection.pitch)*z)};
     }
 };
 inline PreviewProjection cameraProjection(const Model &model,int width,int height,double yaw,double pitch,double zoom,double panX,double panY){
+    if(width<=0 || height<=0 || !std::isfinite(yaw) || !std::isfinite(pitch) || !std::isfinite(zoom) || !std::isfinite(panX) || !std::isfinite(panY))return {};
     double minx=1e30,maxx=-1e30,miny=1e30,maxy=-1e30;
-    for(const auto &node:model.nodes)if(bodyNode(node))for(int index:node.meshes)for(auto vertex:model.meshes.at(index).positions){auto v=transform(node.matrix,vertex,true);double x=F(std::cos(yaw)*v.x+std::sin(yaw)*v.z),z=-std::sin(yaw)*v.x+std::cos(yaw)*v.z,y=F(std::cos(pitch)*v.y-std::sin(pitch)*z);minx=std::min(minx,x);maxx=std::max(maxx,x);miny=std::min(miny,y);maxy=std::max(maxy,y);}
-    require(maxx>minx && maxy>miny,"Preview model has no body bounds");
+    for(const auto &node:model.nodes)if(bodyNode(node))for(int index:node.meshes)for(auto vertex:model.meshes.at(index).positions){auto v=transform(node.matrix,vertex,true);double x=F(std::cos(yaw)*v.x+std::sin(yaw)*v.z),z=-std::sin(yaw)*v.x+std::cos(yaw)*v.z,y=F(std::cos(pitch)*v.y-std::sin(pitch)*z);if(!std::isfinite(x)||!std::isfinite(y))continue;minx=std::min(minx,x);maxx=std::max(maxx,x);miny=std::min(miny,y);maxy=std::max(maxy,y);}
+    if(!(maxx>minx && maxy>miny))return {};
     double reduction=std::min({1.,1000./width,800./height});int w=std::max(1,int(std::lround(width*reduction))),h=std::max(1,int(std::lround(height*reduction)));double display=std::min(double(width)/w,double(height)/h);
     double scale=std::min(w*.82/std::max(.01,maxx-minx),h*.78/std::max(.01,maxy-miny))*zoom*display;
+    if(!std::isfinite(scale))return {};
     return {scale,width*.5+panX-(minx+maxx)*.5*scale,height*.5+panY+(miny+maxy)*.5*scale,yaw,pitch};
 }
 // Native EADB geometry/node transforms, with an approximate studio-light paint
 // ramp. The original D3D shader and environment reflections are not reproduced.
 inline void drawCar(cairo_t *cr,const Model &model,const PaintConfig &paint,
                     const PaintSelection &selection,int width,int height,double yaw,double zoom,const Image *decal=nullptr,const Model *attachments=nullptr,int selectedNode=-1,double pitch=.30,PreviewProjection *projection=nullptr,double panX=0,double panY=0,PreviewHit *hit=nullptr,const CarHudPreview *hudPreview=nullptr,const Model *hudNodes=nullptr,const std::map<std::string,std::array<double,3>> *materialColors=nullptr) {
-    if(width<=0 || height<=0)return;
+    if(width<=0 || height<=0 || !std::isfinite(yaw) || !std::isfinite(pitch) || !std::isfinite(zoom) || !std::isfinite(panX) || !std::isfinite(panY))return;
     // Bound raster cost using one scale for both axes; independent caps distort
     // the model when a wide or tall window stretches the raster back to fit.
     const double reduction=std::min({1.,1000./width,800./height});
@@ -76,25 +80,30 @@ inline void drawCar(cairo_t *cr,const Model &model,const PaintConfig &paint,
         for(size_t i=0;i+2<mesh.indices.size();i+=3){for(int j=0;j<3;j++)require(mesh.indices[i+j]<mesh.positions.size(),"Preview index outside vertices");faces.push_back({first+mesh.indices[i],first+mesh.indices[i+1],first+mesh.indices[i+2]});}
     }
     if(points.empty())return;
+    for(const auto &p:points){if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||!std::isfinite(p.u)||!std::isfinite(p.v)||!std::isfinite(p.light))return;for(double c:p.color)if(!std::isfinite(c))return;}
+    if(decal && (!decal->width || !decal->height || decal->width>INT32_MAX || decal->height>INT32_MAX || uint64_t(decal->width)*decal->height>decal->pixels.size()/4))decal=nullptr;
     double minx=points[0].x,maxx=minx,miny=points[0].y,maxy=miny;
     for(auto &p:points){minx=std::min(minx,p.x);maxx=std::max(maxx,p.x);miny=std::min(miny,p.y);maxy=std::max(maxy,p.y);}
     double scale=std::min(w*.82/std::max(.01,maxx-minx),h*.78/std::max(.01,maxy-miny))*zoom;
+    if(!std::isfinite(scale))return;
     if(projection)*projection={scale*displayScale,width*.5+panX-(minx+maxx)*.5*scale*displayScale,height*.5+panY+(miny+maxy)*.5*scale*displayScale,yaw,pitch};
     for(auto &p:points){p.x=(p.x-(minx+maxx)*.5)*scale+w*.5+panX/displayScale;p.y=h*.5+panY/displayScale-(p.y-(miny+maxy)*.5)*scale;}
+    for(const auto &p:points)if(!std::isfinite(p.x)||!std::isfinite(p.y))return;
     std::vector<uint32_t> pixels(size_t(w)*h,0);std::vector<double> depth(size_t(w)*h,-1e30);
     auto edge=[](const Point &a,const Point &b,double x,double y){return (x-a.x)*(b.y-a.y)-(y-a.y)*(b.x-a.x);};
     for(auto f:faces) {
-        auto &a=points[f[0]],&b=points[f[1]],&c=points[f[2]];double area=edge(a,b,c.x,c.y);if(std::abs(area)<1e-8)continue;
-        int x0=std::max(0,int(std::floor(std::min({a.x,b.x,c.x})))),x1=std::min(w-1,int(std::ceil(std::max({a.x,b.x,c.x}))));
-        int y0=std::max(0,int(std::floor(std::min({a.y,b.y,c.y})))),y1=std::min(h-1,int(std::ceil(std::max({a.y,b.y,c.y}))));
+        auto &a=points[f[0]],&b=points[f[1]],&c=points[f[2]];double area=edge(a,b,c.x,c.y);if(!std::isfinite(area)||std::abs(area)<1e-8)continue;
+        int x0=int(std::clamp(std::floor(std::min({a.x,b.x,c.x})),0.,double(w))),x1=int(std::clamp(std::ceil(std::max({a.x,b.x,c.x})),-1.,double(w-1)));
+        int y0=int(std::clamp(std::floor(std::min({a.y,b.y,c.y})),0.,double(h))),y1=int(std::clamp(std::ceil(std::max({a.y,b.y,c.y})),-1.,double(h-1)));
         for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++) {
             double u=edge(b,c,x+.5,y+.5)/area,v=edge(c,a,x+.5,y+.5)/area,t=1-u-v;if(u<0 || v<0 || t<0)continue;
-            double z=u*a.z+v*b.z+t*c.z;size_t pos=size_t(y)*w+x;if(z<=depth[pos])continue;depth[pos]=z;
+            double z=u*a.z+v*b.z+t*c.z;if(!std::isfinite(u)||!std::isfinite(v)||!std::isfinite(t)||!std::isfinite(z))continue;size_t pos=size_t(y)*w+x;if(z<=depth[pos])continue;depth[pos]=z;
             std::array<double,4> tex{};
             if(decal && a.decal && decal->width && decal->height) {
                 // Bilinear filtering in premultiplied alpha avoids colored fringes
                 // around transparent PNG edges. Native UV0 is top-left oriented.
                 double tu=u*a.u+v*b.u+t*c.u,tv=u*a.v+v*b.v+t*c.v;
+                if(!std::isfinite(tu)||!std::isfinite(tv))continue;
                 double tx=(tu-std::floor(tu))*decal->width-.5,ty=(tv-std::floor(tv))*decal->height-.5;
                 int ix=int(std::floor(tx)),iy=int(std::floor(ty));double fx=tx-ix,fy=ty-iy;
                 for(int dy=0;dy<2;dy++)for(int dx=0;dx<2;dx++) {

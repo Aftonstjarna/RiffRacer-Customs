@@ -7,6 +7,7 @@ OUT ?= ../build/livery-maker
 LDFLAGS ?=
 EXEEXT ?=
 APP ?= reriff-livery-maker
+PYTHON ?= $(if $(filter Windows_NT,$(OS)),python,python3)
 BASE_LIBS = -lpng -lz -lcrypto -ljpeg
 CURL_LIBS = $(shell pkg-config --libs libcurl)
 LIBS = $(BASE_LIBS) $(CURL_LIBS)
@@ -17,7 +18,7 @@ else
 HARDEN ?= -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack
 endif
 all: $(OUT)/$(APP)$(EXEEXT)
-$(OUT)/$(APP)$(EXEEXT): main.cpp core.hpp paint.hpp config_author.hpp economy.hpp car_preview.hpp car_hud_preview.hpp mod_editor.hpp mod_appearance.hpp mod_names.hpp error_dialog.hpp car_template.hpp merge_livery.hpp surface_snap.hpp attachment_editor.hpp multiplier_style.hpp model_import.hpp model_import_ui.hpp texture_encode.hpp decimate.hpp update_channel.hpp update_ui.hpp settings.hpp ../VERSION ../NativeLinux/native_assets.hpp ../NativeLinux/native_common.hpp ../NativeLinux/archive.hpp
+$(OUT)/$(APP)$(EXEEXT): main.cpp core.hpp paint.hpp config_author.hpp economy.hpp car_preview.hpp car_hud_preview.hpp surface_io.hpp mod_editor.hpp mod_appearance.hpp mod_names.hpp error_dialog.hpp car_template.hpp merge_livery.hpp surface_snap.hpp attachment_editor.hpp multiplier_style.hpp model_import.hpp model_import_ui.hpp texture_encode.hpp decimate.hpp update_channel.hpp update_ui.hpp settings.hpp ../VERSION ../NativeLinux/native_assets.hpp ../NativeLinux/native_common.hpp ../NativeLinux/archive.hpp
 	mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) $(CURLFLAGS) main.cpp -o $@ $$(pkg-config --cflags --libs gtk+-3.0) $(LIBS) $(HARDEN) $(LDFLAGS)
 $(OUT)/test-livery$(EXEEXT): test.cpp core.hpp paint.hpp ../NativeLinux/native_assets.hpp ../NativeLinux/native_common.hpp ../NativeLinux/archive.hpp
@@ -34,6 +35,11 @@ test: $(OUT)/test-livery$(EXEEXT) $(OUT)/test-origin$(EXEEXT) $(OUT)/test-model-
 	$(OUT)/test-decimate$(EXEEXT)
 	$(OUT)/test-settings$(EXEEXT)
 	$(OUT)/test-jpeg$(EXEEXT)
+	$(OUT)/test-mod-editor$(EXEEXT) --self-test
+	$(OUT)/test-mod-appearance$(EXEEXT) --self-test
+	$(OUT)/test-multiplier$(EXEEXT) --self-test
+	$(OUT)/test-economy$(EXEEXT) --self-test
+	$(PYTHON) validate_package.py --self-test
 .PHONY: all test
 
 $(OUT)/test-mod-editor$(EXEEXT): test_mod_editor.cpp mod_editor.hpp core.hpp paint.hpp ../NativeLinux/native_assets.hpp
@@ -56,7 +62,7 @@ $(OUT)/test-multiplier$(EXEEXT): test_multiplier.cpp multiplier_style.hpp mod_ed
 	mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) test_multiplier.cpp -o $@ $(BASE_LIBS) $(LDFLAGS)
 
-$(OUT)/test-car-hud$(EXEEXT): test_car_hud.cpp car_hud_preview.hpp car_preview.hpp multiplier_style.hpp mod_appearance.hpp
+$(OUT)/test-car-hud$(EXEEXT): test_car_hud.cpp car_hud_preview.hpp car_preview.hpp surface_io.hpp multiplier_style.hpp mod_appearance.hpp
 	mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) test_car_hud.cpp -o $@ $$(pkg-config --cflags --libs cairo) $(BASE_LIBS) $(LDFLAGS)
 
