@@ -45,12 +45,15 @@ struct Transfer {
 
 inline bool githubHost(const std::string &url) {
     CURLU *handle = curl_url();
-    if (!handle) return false;
+    if (!handle)
+        return false;
     bool ok = curl_url_set(handle, CURLUPART_URL, url.c_str(), 0) == CURLUE_OK;
     char *scheme = nullptr, *host = nullptr, *port = nullptr, *user = nullptr;
-    if (ok) ok = curl_url_get(handle, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
-                 std::string(scheme) == "https";
-    if (ok) ok = curl_url_get(handle, CURLUPART_HOST, &host, 0) == CURLUE_OK;
+    if (ok)
+        ok = curl_url_get(handle, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
+             std::string(scheme) == "https";
+    if (ok)
+        ok = curl_url_get(handle, CURLUPART_HOST, &host, 0) == CURLUE_OK;
     if (ok) {
         auto portCode = curl_url_get(handle, CURLUPART_PORT, &port, 0);
         ok = portCode == CURLUE_NO_PORT || (portCode == CURLUE_OK && std::string(port) == "443");
@@ -64,8 +67,9 @@ inline bool githubHost(const std::string &url) {
                value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
     };
     auto name = host ? lower(std::string(host)) : std::string();
-    bool allowed = ok && (name == "github.com" || endsWith(name, ".github.com") ||
-                          name == "githubusercontent.com" || endsWith(name, ".githubusercontent.com"));
+    bool allowed =
+        ok && (name == "github.com" || endsWith(name, ".github.com") ||
+               name == "githubusercontent.com" || endsWith(name, ".githubusercontent.com"));
     curl_free(scheme);
     curl_free(host);
     curl_free(port);
@@ -82,7 +86,8 @@ inline size_t transferHeader(char *data, size_t size, size_t count, void *user) 
         auto space = line.find(' ');
         int code = 0;
         if (space != std::string::npos)
-            for (size_t i = space + 1; i < line.size() && std::isdigit(static_cast<unsigned char>(line[i])); i++)
+            for (size_t i = space + 1;
+                 i < line.size() && std::isdigit(static_cast<unsigned char>(line[i])); i++)
                 code = code * 10 + (line[i] - '0');
         transfer.discardBody = code >= 300 && code < 400;
     }
@@ -92,9 +97,11 @@ inline size_t transferHeader(char *data, size_t size, size_t count, void *user) 
 inline size_t transferWrite(char *data, size_t size, size_t count, void *user) {
     auto &transfer = *static_cast<Transfer *>(user);
     size_t bytes = size * count;
-    if (transfer.cancel && transfer.cancel->load()) return 0;
+    if (transfer.cancel && transfer.cancel->load())
+        return 0;
     if (bytes > transfer.maximum - transfer.received) {
-        std::snprintf(transfer.error, sizeof(transfer.error), "The download exceeds the allowed size");
+        std::snprintf(transfer.error, sizeof(transfer.error),
+                      "The download exceeds the allowed size");
         return 0;
     }
     if (transfer.discardBody) {
@@ -115,8 +122,11 @@ inline size_t transferWrite(char *data, size_t size, size_t count, void *user) {
 
 inline int transferProgress(void *user, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t) {
     auto &transfer = *static_cast<Transfer *>(user);
-    if (transfer.cancel && transfer.cancel->load()) return 1;
-    if (transfer.progress) transfer.progress(now > 0 ? (unsigned long long)now : 0, total > 0 ? (unsigned long long)total : 0);
+    if (transfer.cancel && transfer.cancel->load())
+        return 1;
+    if (transfer.progress)
+        transfer.progress(now > 0 ? (unsigned long long)now : 0,
+                          total > 0 ? (unsigned long long)total : 0);
     return 0;
 }
 
@@ -158,11 +168,15 @@ inline void request(const std::string &url, Transfer &transfer) {
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &transfer);
         curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, transfer.error);
         curl_slist *headers = nullptr;
-        if (transfer.accept) headers = curl_slist_append(headers, (std::string("Accept: ") + transfer.accept).c_str());
-        if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        if (transfer.accept)
+            headers =
+                curl_slist_append(headers, (std::string("Accept: ") + transfer.accept).c_str());
+        if (headers)
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
         CURLcode result = curl_easy_perform(curl);
         long status = 0;
-        if (result == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+        if (result == CURLE_OK)
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
         std::string next;
         if (result == CURLE_OK && status >= 300 && status < 400) {
             char *location = nullptr;
@@ -171,14 +185,15 @@ inline void request(const std::string &url, Transfer &transfer) {
         }
         curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
-        if (transfer.cancel && transfer.cancel->load()) throw std::runtime_error("The update was canceled");
-        require(result == CURLE_OK, transfer.error[0] ? transfer.error : curl_easy_strerror(result));
+        if (transfer.cancel && transfer.cancel->load())
+            throw std::runtime_error("The update was canceled");
+        require(result == CURLE_OK,
+                transfer.error[0] ? transfer.error : curl_easy_strerror(result));
         if (!next.empty()) {
             current = std::move(next);
             continue;
         }
-        require(status >= 200 && status < 300,
-                "GitHub returned HTTP " + std::to_string(status));
+        require(status >= 200 && status < 300, "GitHub returned HTTP " + std::to_string(status));
         transfer.status = status;
         return;
     }
@@ -207,7 +222,8 @@ struct TempDirectory {
         gchar *directory = g_dir_make_tmp("RiffRacer-Customs-update-XXXXXX", &error);
         if (!directory) {
             std::string message = error ? error->message : "Cannot create update temporary folder";
-            if (error) g_error_free(error);
+            if (error)
+                g_error_free(error);
             throw std::runtime_error(message);
         }
         path = fs::u8path(directory);
@@ -226,7 +242,8 @@ struct TempDirectory {
         if (permission) {
             std::error_code ignored;
             fs::remove_all(path, ignored);
-            throw std::runtime_error("Cannot protect update temporary folder: " + permission.message());
+            throw std::runtime_error("Cannot protect update temporary folder: " +
+                                     permission.message());
         }
 #endif
     }
@@ -249,15 +266,19 @@ inline FILE *openFile(const fs::path &path) {
     flags |= O_NOFOLLOW;
 #endif
     int descriptor = open(path.c_str(), flags, 0600);
-    if (descriptor < 0) return nullptr;
+    if (descriptor < 0)
+        return nullptr;
     FILE *file = fdopen(descriptor, "wb");
-    if (!file) close(descriptor);
+    if (!file)
+        close(descriptor);
     return file;
 #endif
 }
 
-inline void downloadTo(const std::string &url, const fs::path &path, unsigned long long maximum,
-                       std::atomic<bool> *cancel, const std::function<void(unsigned long long, unsigned long long)> &progress) {
+inline void
+downloadTo(const std::string &url, const fs::path &path, unsigned long long maximum,
+           std::atomic<bool> *cancel,
+           const std::function<void(unsigned long long, unsigned long long)> &progress) {
     FILE *file = openFile(path);
     require(file != nullptr, "Cannot create the download file");
     Transfer transfer;
@@ -288,11 +309,13 @@ inline std::string streamSha256(FILE *input) {
     size_t count;
     while (ok && (count = std::fread(block.data(), 1, block.size(), input)) > 0)
         ok = EVP_DigestUpdate(context, block.data(), count) == 1;
-    ok = ok && !std::ferror(input) && EVP_DigestFinal_ex(context, digest.data(), &length) == 1 && length == 32;
+    ok = ok && !std::ferror(input) && EVP_DigestFinal_ex(context, digest.data(), &length) == 1 &&
+         length == 32;
     EVP_MD_CTX_free(context);
     require(ok, "Cannot hash the downloaded package");
     std::ostringstream out;
-    for (auto byte : digest) out << std::hex << std::setw(2) << std::setfill('0') << unsigned(byte);
+    for (auto byte : digest)
+        out << std::hex << std::setw(2) << std::setfill('0') << unsigned(byte);
     return out.str();
 }
 
@@ -317,9 +340,11 @@ inline void relaunch(const fs::path &program) {
     auto value = program.u8string();
     gchar *argv[] = {const_cast<gchar *>(value.c_str()), nullptr};
     GError *error = nullptr;
-    bool ok = g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, &error);
+    bool ok = g_spawn_async(nullptr, argv, nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr,
+                            &error);
     std::string message = error ? error->message : "Cannot restart the editor";
-    if (error) g_error_free(error);
+    if (error)
+        g_error_free(error);
     require(ok, message);
 }
 
@@ -329,19 +354,23 @@ inline fs::path editorPath() {
     for (;;) {
         DWORD length = GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
         require(length != 0, "Cannot locate the editor executable");
-        if (length < buffer.size() - 1) break;
+        if (length < buffer.size() - 1)
+            break;
         buffer.resize(buffer.size() * 2);
     }
     return fs::path(buffer.data());
 }
 #endif
 
-inline void installPackage(const fs::path &package, const std::string &version, const std::string &expected) {
+inline void installPackage(const fs::path &package, const std::string &version,
+                           const std::string &expected) {
 #if defined(_WIN32)
     auto executable = editorPath();
     auto directory = executable.parent_path();
     auto script = package.parent_path() / "update.ps1";
-    auto result = (fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "update-result.txt").u8string();
+    auto result =
+        (fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "update-result.txt")
+            .u8string();
     FILE *helper = openFile(script);
     require(helper != nullptr, "Cannot create the update helper");
     const char *helperText = R"PS($ErrorActionPreference='Stop'
@@ -402,13 +431,16 @@ try{
   if((Test-Path -LiteralPath $parent) -and @(Get-ChildItem -LiteralPath $parent -Force).Count -eq 0){Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue}
 }
 )PS";
-    bool written = std::fwrite("\xEF\xBB\xBF", 1, 3, helper) == 3 &&
-                   std::fwrite(helperText, 1, std::strlen(helperText), helper) == std::strlen(helperText);
-    if (std::fclose(helper) != 0) written = false;
+    bool written =
+        std::fwrite("\xEF\xBB\xBF", 1, 3, helper) == 3 &&
+        std::fwrite(helperText, 1, std::strlen(helperText), helper) == std::strlen(helperText);
+    if (std::fclose(helper) != 0)
+        written = false;
     require(written, "Cannot write the update helper");
     auto systemRoot = g_getenv("SystemRoot");
     require(systemRoot && *systemRoot, "Cannot locate Windows PowerShell");
-    auto powershell = fs::path(systemRoot) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe";
+    auto powershell =
+        fs::path(systemRoot) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe";
     require(fs::is_regular_file(powershell), "Cannot locate Windows PowerShell");
     auto setEnvironment = [](const char *name, const std::string &value) {
         require(g_setenv(name, value.c_str(), true), std::string("Cannot set ") + name);
@@ -422,27 +454,34 @@ try{
     setEnvironment("CUSTOMS_UPDATE_RESULT", result);
     auto scriptPath = script.u8string();
     auto powershellPath = powershell.u8string();
-    gchar *argv[] = {const_cast<gchar *>(powershellPath.c_str()), const_cast<gchar *>("-NoProfile"),
-                     const_cast<gchar *>("-NonInteractive"), const_cast<gchar *>("-ExecutionPolicy"),
-                     const_cast<gchar *>("Bypass"), const_cast<gchar *>("-WindowStyle"),
-                     const_cast<gchar *>("Hidden"), const_cast<gchar *>("-File"),
-                     const_cast<gchar *>(scriptPath.c_str()), nullptr};
+    gchar *argv[] = {const_cast<gchar *>(powershellPath.c_str()),
+                     const_cast<gchar *>("-NoProfile"),
+                     const_cast<gchar *>("-NonInteractive"),
+                     const_cast<gchar *>("-ExecutionPolicy"),
+                     const_cast<gchar *>("Bypass"),
+                     const_cast<gchar *>("-WindowStyle"),
+                     const_cast<gchar *>("Hidden"),
+                     const_cast<gchar *>("-File"),
+                     const_cast<gchar *>(scriptPath.c_str()),
+                     nullptr};
     auto workingDirectory = directory.u8string();
     GError *error = nullptr;
-    bool ok = g_spawn_async(workingDirectory.c_str(), argv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr,
-                            nullptr, &error);
-    for (const char *name : {"CUSTOMS_UPDATE_PID", "CUSTOMS_UPDATE_PACKAGE", "CUSTOMS_UPDATE_DESTINATION",
-                             "CUSTOMS_UPDATE_EXECUTABLE", "CUSTOMS_UPDATE_VERSION", "CUSTOMS_UPDATE_SHA256",
-                             "CUSTOMS_UPDATE_RESULT"})
+    bool ok = g_spawn_async(workingDirectory.c_str(), argv, nullptr, G_SPAWN_DEFAULT, nullptr,
+                            nullptr, nullptr, &error);
+    for (const char *name :
+         {"CUSTOMS_UPDATE_PID", "CUSTOMS_UPDATE_PACKAGE", "CUSTOMS_UPDATE_DESTINATION",
+          "CUSTOMS_UPDATE_EXECUTABLE", "CUSTOMS_UPDATE_VERSION", "CUSTOMS_UPDATE_SHA256",
+          "CUSTOMS_UPDATE_RESULT"})
         g_unsetenv(name);
     std::string message = error ? error->message : "Cannot start the update helper";
-    if (error) g_error_free(error);
+    if (error)
+        g_error_free(error);
     require(ok, message + ". Install the downloaded package manually.");
 #else
     (void)version;
     const char *running = g_getenv("APPIMAGE");
-    require(running && *running,
-            "This build is not an AppImage. Download the new package from the release page and replace this build manually.");
+    require(running && *running, "This build is not an AppImage. Download the new package from the "
+                                 "release page and replace this build manually.");
     std::error_code error;
     auto target = fs::canonical(fs::u8path(running), error);
     require(!error, "Cannot locate the running AppImage: " + error.message());
@@ -472,7 +511,8 @@ try{
         int duplicate = dup(descriptor);
         require(duplicate >= 0, "Cannot read the update package");
         FILE *verified = fdopen(duplicate, "rb");
-        if (!verified) close(duplicate);
+        if (!verified)
+            close(duplicate);
         require(verified != nullptr, "Cannot read the update package");
         std::string actual;
         try {
@@ -490,7 +530,8 @@ try{
         require(!error, "Cannot replace the running AppImage (" + error.message() +
                             "). Install the update manually.");
     } catch (...) {
-        if (descriptor >= 0) close(descriptor);
+        if (descriptor >= 0)
+            close(descriptor);
         std::error_code ignored;
         fs::remove(incoming, ignored);
         throw;
@@ -529,7 +570,9 @@ inline void setError(const std::shared_ptr<State> &state, const std::string &err
     state->percent = -1;
 }
 
-inline bool canceled(const std::shared_ptr<State> &state) { return state->cancel.load(); }
+inline bool canceled(const std::shared_ptr<State> &state) {
+    return state->cancel.load();
+}
 
 inline void checkWorker(std::shared_ptr<State> state, Channel channel, bool manual) {
     try {
@@ -545,15 +588,18 @@ inline void checkWorker(std::shared_ptr<State> state, Channel channel, bool manu
             state->notes.clear();
             state->error.clear();
             state->percent = -1;
-            state->message = channel == Channel::Beta ? "Checking for beta releases…" : "Checking for stable releases…";
+            state->message = channel == Channel::Beta ? "Checking for beta releases…"
+                                                      : "Checking for stable releases…";
         }
         std::optional<Candidate> best;
         Json chosen;
         bool found = false;
         auto consider = [&](const Json &page) {
             auto selected = selectFromPage(page, channel);
-            if (!selected) return;
-            if (found && !newer(*selected, *best)) return;
+            if (!selected)
+                return;
+            if (found && !newer(*selected, *best))
+                return;
             best = *selected;
             chosen = releaseObject(page, selected->tag);
             found = true;
@@ -561,8 +607,8 @@ inline void checkWorker(std::shared_ptr<State> state, Channel channel, bool manu
         if (channel == Channel::Stable) {
             std::string body;
             try {
-                body = fetchText(std::string(releasesApi) + "/latest", maximumMetadataBytes, &state->cancel,
-                                 "application/vnd.github+json");
+                body = fetchText(std::string(releasesApi) + "/latest", maximumMetadataBytes,
+                                 &state->cancel, "application/vnd.github+json");
             } catch (const std::exception &error) {
                 if (std::string(error.what()).find("HTTP 404") != std::string::npos)
                     throw std::runtime_error("No published stable release is available");
@@ -571,13 +617,16 @@ inline void checkWorker(std::shared_ptr<State> state, Channel channel, bool manu
             consider(Json::parse(body));
         } else {
             for (unsigned page = 1; page <= 100; page++) {
-                if (canceled(state)) throw std::runtime_error("The update check was canceled");
-                auto body = fetchText(std::string(releasesApi) + "?per_page=100&page=" + std::to_string(page),
-                                      maximumMetadataBytes, &state->cancel, "application/vnd.github+json");
+                if (canceled(state))
+                    throw std::runtime_error("The update check was canceled");
+                auto body = fetchText(
+                    std::string(releasesApi) + "?per_page=100&page=" + std::to_string(page),
+                    maximumMetadataBytes, &state->cancel, "application/vnd.github+json");
                 auto parsed = Json::parse(body);
                 require(parsed.is_array(), "GitHub returned an invalid release list");
                 consider(parsed);
-                if (parsed.size() < 100) break;
+                if (parsed.size() < 100)
+                    break;
                 require(page < 100, "The GitHub release list exceeded the update check limit");
             }
         }
@@ -590,7 +639,8 @@ inline void checkWorker(std::shared_ptr<State> state, Channel channel, bool manu
         release.notes = best->notes;
         release.available = true;
         selectAsset(release, chosen);
-        release.installable = needsInstall(release, CUSTOMS_VERSION, channel, installedBeta(CUSTOMS_VERSION));
+        release.installable =
+            needsInstall(release, CUSTOMS_VERSION, channel, installedBeta(CUSTOMS_VERSION));
         {
             std::lock_guard<std::mutex> lock(state->mutex);
             state->stage = Stage::Ready;
@@ -645,16 +695,18 @@ inline void installWorker(std::shared_ptr<State> state) {
         auto sums = fetchText(sumsUrl(release.tag), maximumChecksumBytes, &state->cancel);
         auto expected = checksumFor(sums, release.asset);
         if (!release.sha256.empty())
-            require(lowerHex(release.sha256) == expected, "The package metadata and release checksum disagree");
+            require(lowerHex(release.sha256) == expected,
+                    "The package metadata and release checksum disagree");
         temporary = std::make_unique<TempDirectory>();
         package = temporary->path / release.asset;
-        downloadTo(releaseUrl(release.tag, release.asset), package, maximumPackageBytes, &state->cancel,
-                   [&](unsigned long long now, unsigned long long total) {
+        downloadTo(releaseUrl(release.tag, release.asset), package, maximumPackageBytes,
+                   &state->cancel, [&](unsigned long long now, unsigned long long total) {
                        std::lock_guard<std::mutex> lock(state->mutex);
                        if (total > 0) {
                            long double percent = (long double)now * 100 / (long double)total;
                            state->percent = int(std::clamp(percent, 0.0L, 100.0L));
-                       } else state->percent = -1;
+                       } else
+                           state->percent = -1;
                    });
         {
             std::lock_guard<std::mutex> lock(state->mutex);
@@ -663,8 +715,11 @@ inline void installWorker(std::shared_ptr<State> state) {
             state->percent = -1;
         }
         auto size = fs::file_size(package);
-        if (release.explicitSize) require(size == release.size, "The downloaded package size does not match the release metadata");
-        require(size <= maximumPackageBytes, "The downloaded package exceeds the update size limit");
+        if (release.explicitSize)
+            require(size == release.size,
+                    "The downloaded package size does not match the release metadata");
+        require(size <= maximumPackageBytes,
+                "The downloaded package exceeds the update size limit");
         auto actual = fileSha256(package);
         if (lowerHex(actual) != expected) {
             std::error_code ignored;
@@ -680,9 +735,11 @@ inline void installWorker(std::shared_ptr<State> state) {
         installPackage(package, release.version, expected);
 #ifdef _WIN32
         // The PowerShell helper owns the package and script until it exits.
-        if (temporary) temporary->keep = true;
+        if (temporary)
+            temporary->keep = true;
 #endif
-        setStage(state, Stage::Installed, "Installed " + release.version + ". Riff Racer Customs is restarting.");
+        setStage(state, Stage::Installed,
+                 "Installed " + release.version + ". Riff Racer Customs is restarting.");
     } catch (const std::exception &error) {
         std::string message = error.what();
         std::error_code ignored;
@@ -698,21 +755,26 @@ inline void installWorker(std::shared_ptr<State> state) {
 }
 
 class UpdatePanel {
-public:
+  public:
     UpdatePanel(std::string version, std::function<bool()> mayInstall, std::function<void()> quit)
         : version_(std::move(version)), mayInstall_(std::move(mayInstall)), quit_(std::move(quit)),
           state_(std::make_shared<State>()) {
         settings_ = readSettings();
         ensureCurl();
-        timer_ = g_timeout_add(200, +[](gpointer data) -> gboolean {
-            static_cast<UpdatePanel *>(data)->refresh();
-            return G_SOURCE_CONTINUE;
-        }, this);
+        timer_ = g_timeout_add(
+            200,
+            +[](gpointer data) -> gboolean {
+                static_cast<UpdatePanel *>(data)->refresh();
+                return G_SOURCE_CONTINUE;
+            },
+            this);
     }
     ~UpdatePanel() {
         state_->cancel = true;
-        if (timer_) g_source_remove(timer_);
-        if (destroyHandler_ && toplevel_) g_signal_handler_disconnect(toplevel_, destroyHandler_);
+        if (timer_)
+            g_source_remove(timer_);
+        if (destroyHandler_ && toplevel_)
+            g_signal_handler_disconnect(toplevel_, destroyHandler_);
         joinWorkers();
     }
     UpdatePanel(const UpdatePanel &) = delete;
@@ -721,19 +783,25 @@ public:
     void buildButton(GtkWidget *row) {
         button_ = gtk_button_new_with_label("Updates…");
         gtk_box_pack_end(GTK_BOX(row), button_, false, false, 0);
-        gtk_widget_set_tooltip_text(button_, ("Riff Racer Customs " + version_ +
-            ". Stable updates are recommended; beta updates are opt-in prereleases. Every package is verified with SHA-256 before installation.").c_str());
+        gtk_widget_set_tooltip_text(
+            button_, ("Riff Racer Customs " + version_ +
+                      ". Stable updates are recommended; beta updates are opt-in prereleases. "
+                      "Every package is verified with SHA-256 before installation.")
+                         .c_str());
         g_signal_connect(button_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
-            static_cast<UpdatePanel *>(data)->openDialog();
-        }), this);
+                             static_cast<UpdatePanel *>(data)->openDialog();
+                         }),
+                         this);
         toplevel_ = gtk_widget_get_toplevel(row);
-        destroyHandler_ = g_signal_connect(toplevel_, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer data) {
-            auto &panel = *static_cast<UpdatePanel *>(data);
-            panel.destroyHandler_ = 0;
-            panel.toplevel_ = nullptr;
-            panel.button_ = nullptr;
-            panel.state_->cancel = true;
-        }), this);
+        destroyHandler_ =
+            g_signal_connect(toplevel_, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer data) {
+                                 auto &panel = *static_cast<UpdatePanel *>(data);
+                                 panel.destroyHandler_ = 0;
+                                 panel.toplevel_ = nullptr;
+                                 panel.button_ = nullptr;
+                                 panel.state_->cancel = true;
+                             }),
+                             this);
         showResultFile();
     }
 
@@ -747,11 +815,13 @@ public:
             state_->installable = true;
             state_->version = "0.4.0-beta.1";
             state_->message = "Version 0.4.0-beta.1 is available.";
-            state_->notes = "Example release notes shown before installation.\n\nIn-game summary\n\n- Example change.\n- Example change.";
+            state_->notes = "Example release notes shown before installation.\n\nIn-game "
+                            "summary\n\n- Example change.\n- Example change.";
         }
         refresh();
         gtk_widget_show_all(dialog_);
-        while (gtk_events_pending()) gtk_main_iteration();
+        while (gtk_events_pending())
+            gtk_main_iteration();
         auto width = gtk_widget_get_allocated_width(dialog_);
         auto height = gtk_widget_get_allocated_height(dialog_);
         require(width > 0 && height > 0, "Update dialog has no layout");
@@ -770,7 +840,8 @@ public:
     }
 
     void autoCheck() {
-        if (!settings_.checkAtStartup) return;
+        if (!settings_.checkAtStartup)
+            return;
         auto now = (long long)std::time(nullptr);
         if (settings_.lastCheck > 0 && now - settings_.lastCheck >= 0 &&
             now - settings_.lastCheck < checkIntervalSeconds)
@@ -778,7 +849,7 @@ public:
         startCheck(false);
     }
 
-private:
+  private:
     std::string version_;
     std::function<bool()> mayInstall_;
     std::function<void()> quit_;
@@ -795,8 +866,10 @@ private:
     std::thread checkThread_, installThread_;
 
     void joinWorkers() {
-        if (checkThread_.joinable()) checkThread_.join();
-        if (installThread_.joinable()) installThread_.join();
+        if (checkThread_.joinable())
+            checkThread_.join();
+        if (installThread_.joinable())
+            installThread_.join();
     }
 
     void save() {
@@ -809,7 +882,9 @@ private:
 
     void syncChannel() {
         syncing_ = true;
-        if (dialogChannel_) gtk_combo_box_set_active_id(GTK_COMBO_BOX(dialogChannel_), channelKey(settings_.channel));
+        if (dialogChannel_)
+            gtk_combo_box_set_active_id(GTK_COMBO_BOX(dialogChannel_),
+                                        channelKey(settings_.channel));
         syncing_ = false;
     }
 
@@ -822,23 +897,25 @@ private:
             state_->cancel = false;
             state_->stage = Stage::Checking;
             state_->manual = manual;
-            state_->message = settings_.channel == Channel::Beta
-                                  ? "Checking for beta releases…"
-                                  : "Checking for stable releases…";
+            state_->message = settings_.channel == Channel::Beta ? "Checking for beta releases…"
+                                                                 : "Checking for stable releases…";
             state_->error.clear();
             state_->percent = -1;
         }
-        if (checkThread_.joinable()) checkThread_.join();
+        if (checkThread_.joinable())
+            checkThread_.join();
         auto state = state_;
         auto channel = settings_.channel;
-        checkThread_ = std::thread([state, channel, manual] { checkWorker(state, channel, manual); });
+        checkThread_ =
+            std::thread([state, channel, manual] { checkWorker(state, channel, manual); });
     }
 
     void startInstall() {
         std::string previous;
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
-            if (!state_->available || !state_->installable) return;
+            if (!state_->available || !state_->installable)
+                return;
             if (state_->stage == Stage::Checking || state_->stage == Stage::Downloading ||
                 state_->stage == Stage::Verifying || state_->stage == Stage::Installing)
                 return;
@@ -853,14 +930,17 @@ private:
             setStage(state_, Stage::Ready, previous.empty() ? "Update canceled." : previous);
             return;
         }
-        if (installThread_.joinable()) installThread_.join();
+        if (installThread_.joinable())
+            installThread_.join();
         auto state = state_;
         installThread_ = std::thread([state] { installWorker(state); });
     }
 
     void createDialog() {
-        dialog_ = gtk_dialog_new_with_buttons("Riff Racer Customs Update", button_ ? GTK_WINDOW(gtk_widget_get_toplevel(button_)) : nullptr,
-                                              GTK_DIALOG_MODAL, "Close", GTK_RESPONSE_CLOSE, nullptr);
+        dialog_ = gtk_dialog_new_with_buttons(
+            "Riff Racer Customs Update",
+            button_ ? GTK_WINDOW(gtk_widget_get_toplevel(button_)) : nullptr, GTK_DIALOG_MODAL,
+            "Close", GTK_RESPONSE_CLOSE, nullptr);
         auto *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog_));
         gtk_container_set_border_width(GTK_CONTAINER(content), 12);
         gtk_box_set_spacing(GTK_BOX(content), 8);
@@ -871,28 +951,37 @@ private:
         gtk_label_set_xalign(GTK_LABEL(channelHeading), 0);
         gtk_box_pack_start(GTK_BOX(content), channelHeading, false, false, 0);
         dialogChannel_ = gtk_combo_box_text_new();
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(dialogChannel_), channelKey(Channel::Stable), channelLabel(Channel::Stable));
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(dialogChannel_), channelKey(Channel::Beta), channelLabel(Channel::Beta));
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(dialogChannel_), channelKey(Channel::Stable),
+                                  channelLabel(Channel::Stable));
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(dialogChannel_), channelKey(Channel::Beta),
+                                  channelLabel(Channel::Beta));
         gtk_combo_box_set_active_id(GTK_COMBO_BOX(dialogChannel_), channelKey(settings_.channel));
         gtk_box_pack_start(GTK_BOX(content), dialogChannel_, false, false, 0);
-        gtk_widget_set_tooltip_text(dialogChannel_, "Stable follows GitHub's latest non-prerelease release. Beta follows prereleases and is opt-in.");
-        g_signal_connect(dialogChannel_, "changed", G_CALLBACK(+[](GtkComboBox *combo, gpointer data) {
-            auto &panel = *static_cast<UpdatePanel *>(data);
-            if (panel.syncing_) return;
-            auto *id = gtk_combo_box_get_active_id(combo);
-            panel.settings_.channel = channelFromKey(id ? id : "stable");
-            panel.settings_.lastCheck = 0;
-            panel.save();
-            panel.startCheck(true);
-        }), this);
+        gtk_widget_set_tooltip_text(dialogChannel_,
+                                    "Stable follows GitHub's latest non-prerelease release. Beta "
+                                    "follows prereleases and is opt-in.");
+        g_signal_connect(dialogChannel_, "changed",
+                         G_CALLBACK(+[](GtkComboBox *combo, gpointer data) {
+                             auto &panel = *static_cast<UpdatePanel *>(data);
+                             if (panel.syncing_)
+                                 return;
+                             auto *id = gtk_combo_box_get_active_id(combo);
+                             panel.settings_.channel = channelFromKey(id ? id : "stable");
+                             panel.settings_.lastCheck = 0;
+                             panel.save();
+                             panel.startCheck(true);
+                         }),
+                         this);
         dialogAutoCheck_ = gtk_check_button_new_with_label("Check for updates at startup");
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dialogAutoCheck_), settings_.checkAtStartup);
         gtk_box_pack_start(GTK_BOX(content), dialogAutoCheck_, false, false, 0);
-        g_signal_connect(dialogAutoCheck_, "toggled", G_CALLBACK(+[](GtkToggleButton *toggle, gpointer data) {
-            auto &panel = *static_cast<UpdatePanel *>(data);
-            panel.settings_.checkAtStartup = gtk_toggle_button_get_active(toggle);
-            panel.save();
-        }), this);
+        g_signal_connect(dialogAutoCheck_, "toggled",
+                         G_CALLBACK(+[](GtkToggleButton *toggle, gpointer data) {
+                             auto &panel = *static_cast<UpdatePanel *>(data);
+                             panel.settings_.checkAtStartup = gtk_toggle_button_get_active(toggle);
+                             panel.save();
+                         }),
+                         this);
         status_ = gtk_label_new("");
         gtk_label_set_line_wrap(GTK_LABEL(status_), true);
         gtk_label_set_xalign(GTK_LABEL(status_), 0);
@@ -902,7 +991,8 @@ private:
         gtk_progress_bar_set_pulse_step(GTK_PROGRESS_BAR(progress_), 0.08);
         gtk_box_pack_start(GTK_BOX(content), progress_, false, false, 0);
         auto *scroll = gtk_scrolled_window_new(nullptr, nullptr);
-        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC,
+                                       GTK_POLICY_AUTOMATIC);
         gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 150);
         gtk_widget_set_size_request(scroll, 460, 180);
         notes_ = gtk_text_view_new();
@@ -921,19 +1011,23 @@ private:
         gtk_box_pack_end(GTK_BOX(actions), install_, false, false, 0);
         gtk_box_pack_start(GTK_BOX(content), actions, false, false, 0);
         g_signal_connect(checkButton_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
-            static_cast<UpdatePanel *>(data)->startCheck(true);
-        }), this);
+                             static_cast<UpdatePanel *>(data)->startCheck(true);
+                         }),
+                         this);
         g_signal_connect(install_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
-            static_cast<UpdatePanel *>(data)->startInstall();
-        }), this);
+                             static_cast<UpdatePanel *>(data)->startInstall();
+                         }),
+                         this);
         syncChannel();
     }
 
     void closeDialog() {
-        if (!dialog_) return;
+        if (!dialog_)
+            return;
         gtk_widget_destroy(dialog_);
         dialog_ = nullptr;
-        status_ = progress_ = notes_ = install_ = checkButton_ = dialogChannel_ = dialogAutoCheck_ = nullptr;
+        status_ = progress_ = notes_ = install_ = checkButton_ = dialogChannel_ = dialogAutoCheck_ =
+            nullptr;
         notesShown_.clear();
     }
 
@@ -993,17 +1087,26 @@ private:
         if (button_ && label != buttonLabel_) {
             buttonLabel_ = label;
             gtk_button_set_label(GTK_BUTTON(button_), label.c_str());
-            gtk_widget_set_tooltip_text(button_, stage == Stage::Ready && available && installable
-                ? ("Riff Racer Customs " + version +
-                   " is available. Open this window to read the release notes and install it.").c_str()
-                : ("Riff Racer Customs " + version_ +
-                   ". Stable updates are recommended; beta updates are opt-in prereleases. Every package is verified with SHA-256 before installation.").c_str());
+            gtk_widget_set_tooltip_text(
+                button_,
+                stage == Stage::Ready && available && installable
+                    ? ("Riff Racer Customs " + version +
+                       " is available. Open this window to read the release notes and install it.")
+                          .c_str()
+                    : ("Riff Racer Customs " + version_ +
+                       ". Stable updates are recommended; beta updates are opt-in prereleases. "
+                       "Every package is verified with SHA-256 before installation.")
+                          .c_str());
         }
-        if (stage == Stage::Ready && available && installable) reported_ = true;
-        if (stage == Stage::Failed && !reported_ && !manual) reported_ = true;
-        if (!dialog_) return;
+        if (stage == Stage::Ready && available && installable)
+            reported_ = true;
+        if (stage == Stage::Failed && !reported_ && !manual)
+            reported_ = true;
+        if (!dialog_)
+            return;
         std::string text = error.empty() ? message : error;
-        if (stage == Stage::Failed && !manual) text = "Update check failed; editing is unaffected.";
+        if (stage == Stage::Failed && !manual)
+            text = "Update check failed; editing is unaffected.";
         gtk_label_set_text(GTK_LABEL(status_), text.c_str());
         if (notes != notesShown_) {
             notesShown_ = notes;
@@ -1011,18 +1114,21 @@ private:
             gtk_text_buffer_set_text(buffer, notes.c_str(), -1);
         }
         if (available && installable &&
-            std::string(gtk_button_get_label(GTK_BUTTON(install_))).find(version) == std::string::npos)
+            std::string(gtk_button_get_label(GTK_BUTTON(install_))).find(version) ==
+                std::string::npos)
             gtk_button_set_label(GTK_BUTTON(install_), ("Install " + version).c_str());
-        bool busy = stage == Stage::Checking || stage == Stage::Downloading || stage == Stage::Verifying ||
-                    stage == Stage::Installing;
+        bool busy = stage == Stage::Checking || stage == Stage::Downloading ||
+                    stage == Stage::Verifying || stage == Stage::Installing;
         gtk_widget_set_sensitive(checkButton_, !busy);
         gtk_widget_set_sensitive(dialogChannel_, !busy);
         gtk_widget_set_sensitive(install_, available && installable && !busy);
         if (stage == Stage::Checking || stage == Stage::Verifying || stage == Stage::Installing) {
             gtk_progress_bar_pulse(GTK_PROGRESS_BAR(progress_));
         } else if (stage == Stage::Downloading) {
-            if (percent >= 0) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress_), percent / 100.0);
-            else gtk_progress_bar_pulse(GTK_PROGRESS_BAR(progress_));
+            if (percent >= 0)
+                gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress_), percent / 100.0);
+            else
+                gtk_progress_bar_pulse(GTK_PROGRESS_BAR(progress_));
         } else {
             gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress_), 0);
         }
@@ -1031,7 +1137,8 @@ private:
                                               stage != Stage::Installing);
         if (stage == Stage::Installed && !pendingQuit_) {
             pendingQuit_ = true;
-            if (dialog_) gtk_dialog_response(GTK_DIALOG(dialog_), GTK_RESPONSE_CLOSE);
+            if (dialog_)
+                gtk_dialog_response(GTK_DIALOG(dialog_), GTK_RESPONSE_CLOSE);
             else {
                 joinWorkers();
                 quit_();
@@ -1041,14 +1148,18 @@ private:
 
     void showResultFile() {
         try {
-            auto path = fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "update-result.txt";
+            auto path =
+                fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "update-result.txt";
             std::error_code error;
-            if (!fs::exists(path, error)) return;
+            if (!fs::exists(path, error))
+                return;
             auto text = read(path.u8string());
             fs::remove(path, error);
             std::string result(text.begin(), text.end());
-            if (result.rfind("\xEF\xBB\xBF", 0) == 0) result.erase(0, 3);
-            while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) result.pop_back();
+            if (result.rfind("\xEF\xBB\xBF", 0) == 0)
+                result.erase(0, 3);
+            while (!result.empty() && (result.back() == '\n' || result.back() == '\r'))
+                result.pop_back();
             if (button_ && !result.empty())
                 gtk_widget_set_tooltip_text(button_, ("Last update: " + result).c_str());
         } catch (const std::exception &) {

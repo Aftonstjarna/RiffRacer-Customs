@@ -4,7 +4,13 @@
 
 using namespace livery::decimate;
 
-#define CHECK(condition) do {if (!(condition)) {std::cerr << "FAIL " << __LINE__ << ": " #condition "\n"; return 1;}} while (0)
+#define CHECK(condition)                                                                           \
+    do {                                                                                           \
+        if (!(condition)) {                                                                        \
+            std::cerr << "FAIL " << __LINE__ << ": " #condition "\n";                              \
+            return 1;                                                                              \
+        }                                                                                          \
+    } while (0)
 
 int main() {
     Mesh mesh;
@@ -24,7 +30,8 @@ int main() {
     simplify(mesh, 200);
     size_t after = mesh.indices.size() / 3;
     CHECK(after <= 200 && after >= 50);
-    for (uint32_t index : mesh.indices) CHECK(index < mesh.positions.size());
+    for (uint32_t index : mesh.indices)
+        CHECK(index < mesh.positions.size());
     for (const auto &position : mesh.positions) {
         CHECK(position[0] >= -1e-9 && position[0] <= 1 + 1e-9);
         CHECK(position[1] >= -1e-9 && position[1] <= 1 + 1e-9);

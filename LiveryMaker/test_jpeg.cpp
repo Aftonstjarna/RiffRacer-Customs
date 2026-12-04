@@ -39,17 +39,23 @@ int main() {
 
         auto image = importer::decodeJPEG(jpeg);
         require(image.width == width && image.height == height, "JPEG dimensions changed");
-        require(image.pixels.size() == size_t(width) * height * 4, "JPEG pixel buffer size changed");
+        require(image.pixels.size() == size_t(width) * height * 4,
+                "JPEG pixel buffer size changed");
         for (size_t i = 3; i < image.pixels.size(); i += 4)
             require(image.pixels[i] == 255, "JPEG alpha was not opaque");
         auto png = rr::encodePNG(image);
         require(png.size() > 8 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G',
                 "JPEG was not converted to PNG");
         auto roundtrip = textures::decodePNG(png);
-        require(roundtrip.width == width && roundtrip.height == height, "PNG round trip changed dimensions");
+        require(roundtrip.width == width && roundtrip.height == height,
+                "PNG round trip changed dimensions");
         auto rejects = [](const Bytes &bad, const char *label) {
             bool failed = false;
-            try { (void)importer::decodeJPEG(bad); } catch (const std::exception &) { failed = true; }
+            try {
+                (void)importer::decodeJPEG(bad);
+            } catch (const std::exception &) {
+                failed = true;
+            }
             require(failed, label);
         };
         Bytes truncated(jpeg.begin(), jpeg.begin() + jpeg.size() / 2);
@@ -59,8 +65,10 @@ int main() {
         bool patched = false;
         for (size_t i = 2; i + 8 < oversized.size(); i++) {
             if (oversized[i] == 0xff && oversized[i + 1] == 0xc0) {
-                oversized[i + 5] = 0x20; oversized[i + 6] = 0x01; // height = 8193
-                oversized[i + 7] = 0x20; oversized[i + 8] = 0x01; // width = 8193
+                oversized[i + 5] = 0x20;
+                oversized[i + 6] = 0x01; // height = 8193
+                oversized[i + 7] = 0x20;
+                oversized[i + 8] = 0x01; // width = 8193
                 patched = true;
                 break;
             }

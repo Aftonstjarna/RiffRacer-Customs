@@ -44,18 +44,21 @@ inline Image decodeJPEG(const Bytes &encoded){
  try{
   jpeg_create_decompress(info);buffers->created=true;
   jpeg_mem_src(info,encoded.data(),encoded.size());
-  require(jpeg_read_header(info,TRUE)==JPEG_HEADER_OK,"Invalid embedded JPEG header");
+  int header=jpeg_read_header(info,TRUE);
+  require(header==JPEG_HEADER_OK,"Invalid embedded JPEG header");
   require(info->image_width&&info->image_height&&info->image_width<=8192&&info->image_height<=8192,"Unsupported JPEG dimensions or color space");
   info->out_color_space=JCS_RGB;
-  require(jpeg_start_decompress(info)!=0,"Cannot start JPEG decompression");
+  boolean started=jpeg_start_decompress(info);
+  require(started!=0,"Cannot start JPEG decompression");
   width=info->output_width;height=info->output_height;
   require(width&&height&&width<=8192&&height<=8192&&info->output_components==3,"Unsupported JPEG dimensions or color space");
   size_t rowBytes=size_t(width)*3,imageBytes=size_t(width)*height*4;
   buffers->row=static_cast<JSAMPLE *>(std::malloc(rowBytes));buffers->pixels=static_cast<unsigned char *>(std::malloc(imageBytes));
   require(buffers->row&&buffers->pixels,"Cannot allocate JPEG image");
-  while(info->output_scanline<height){JSAMPROW rows[1]={buffers->row};require(jpeg_read_scanlines(info,rows,1)==1,"Truncated JPEG scanline");
+  while(info->output_scanline<height){JSAMPROW rows[1]={buffers->row};JDIMENSION read=jpeg_read_scanlines(info,rows,1);require(read==1,"Truncated JPEG scanline");
    for(unsigned x=0;x<width;x++){size_t source=size_t(x)*3,target=(size_t(info->output_scanline-1)*width+x)*4;buffers->pixels[target]=buffers->row[source];buffers->pixels[target+1]=buffers->row[source+1];buffers->pixels[target+2]=buffers->row[source+2];buffers->pixels[target+3]=255;}}
-  require(jpeg_finish_decompress(info)!=0,"Truncated JPEG");
+  boolean finished=jpeg_finish_decompress(info);
+  require(finished!=0,"Truncated JPEG");
   jpeg_destroy_decompress(info);buffers->created=false;std::free(info);info=nullptr;std::free(error);error=nullptr;std::free(buffers->row);buffers->row=nullptr;
   Bytes out(buffers->pixels,buffers->pixels+imageBytes);std::free(buffers->pixels);buffers->pixels=nullptr;std::free(buffers);buffers=nullptr;
   return {width,height,std::move(out)};

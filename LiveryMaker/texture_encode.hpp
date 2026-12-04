@@ -25,9 +25,11 @@ inline Image decodePNG(const Bytes &encoded) {
 
 inline Image resize(const Image &source, unsigned width, unsigned height) {
     require(source.width && source.height && width && height, "Invalid image size");
-    require(source.pixels.size() == size_t(source.width) * source.height * 4, "Image pixel buffer size mismatch");
+    require(source.pixels.size() == size_t(source.width) * source.height * 4,
+            "Image pixel buffer size mismatch");
     require(width <= 4096 && height <= 4096, "Image exceeds 4096 px");
-    if (source.width == width && source.height == height) return source;
+    if (source.width == width && source.height == height)
+        return source;
     Image out{width, height, Bytes(size_t(width) * height * 4)};
     bool integral = source.width % width == 0 && source.height % height == 0;
     if (integral) {
@@ -38,9 +40,13 @@ inline Image resize(const Image &source, unsigned width, unsigned height) {
                     uint64_t sum = 0;
                     for (unsigned dy = 0; dy < by; dy++)
                         for (unsigned dx = 0; dx < bx; dx++)
-                            sum += source.pixels[((size_t(y) * by + dy) * source.width + x * bx + dx) * 4 + c];
+                            sum +=
+                                source.pixels[((size_t(y) * by + dy) * source.width + x * bx + dx) *
+                                                  4 +
+                                              c];
                     uint64_t count = uint64_t(bx) * by;
-                    out.pixels[(size_t(y) * width + x) * 4 + c] = uint8_t((sum + count / 2) / count);
+                    out.pixels[(size_t(y) * width + x) * 4 + c] =
+                        uint8_t((sum + count / 2) / count);
                 }
         return out;
     }
@@ -48,8 +54,10 @@ inline Image resize(const Image &source, unsigned width, unsigned height) {
         for (unsigned x = 0; x < width; x++) {
             double sx = (x + .5) * source.width / width - .5;
             double sy = (y + .5) * source.height / height - .5;
-            unsigned x0 = unsigned(std::max(0., std::floor(sx))), y0 = unsigned(std::max(0., std::floor(sy)));
-            unsigned x1 = std::min(source.width - 1, x0 + 1), y1 = std::min(source.height - 1, y0 + 1);
+            unsigned x0 = unsigned(std::max(0., std::floor(sx))),
+                     y0 = unsigned(std::max(0., std::floor(sy)));
+            unsigned x1 = std::min(source.width - 1, x0 + 1),
+                     y1 = std::min(source.height - 1, y0 + 1);
             double fx = std::clamp(sx - x0, 0., 1.), fy = std::clamp(sy - y0, 0., 1.);
             for (int c = 0; c < 4; c++) {
                 double a = source.pixels[(size_t(y0) * source.width + x0) * 4 + c];
@@ -57,7 +65,8 @@ inline Image resize(const Image &source, unsigned width, unsigned height) {
                 double d = source.pixels[(size_t(y1) * source.width + x0) * 4 + c];
                 double e = source.pixels[(size_t(y1) * source.width + x1) * 4 + c];
                 double top = a + (b - a) * fx, bottom = d + (e - d) * fx;
-                out.pixels[(size_t(y) * width + x) * 4 + c] = uint8_t(std::clamp(top + (bottom - top) * fy, 0., 255.) + .5);
+                out.pixels[(size_t(y) * width + x) * 4 + c] =
+                    uint8_t(std::clamp(top + (bottom - top) * fy, 0., 255.) + .5);
             }
         }
     return out;
@@ -65,51 +74,59 @@ inline Image resize(const Image &source, unsigned width, unsigned height) {
 
 inline unsigned powerOfTwo(unsigned value, unsigned minimum, unsigned maximum) {
     unsigned result = minimum;
-    while (result < maximum && result * 2 <= value) result *= 2;
+    while (result < maximum && result * 2 <= value)
+        result *= 2;
     return result;
 }
 
 inline bool hasAlpha(const Image &image) {
     for (size_t i = 3; i < image.pixels.size(); i += 4)
-        if (image.pixels[i] != 255) return true;
+        if (image.pixels[i] != 255)
+            return true;
     return false;
 }
 
 inline Bytes buildDDS(const Image &source, const char *fourcc, unsigned levelLimit = 0) {
     require(source.width && source.height, "Empty texture");
-    require(source.pixels.size() == size_t(source.width) * source.height * 4, "Image pixel buffer size mismatch");
+    require(source.pixels.size() == size_t(source.width) * source.height * 4,
+            "Image pixel buffer size mismatch");
     bool bc1 = std::string(fourcc) == "DXT1";
     bool bc3 = std::string(fourcc) == "DXT5";
     require(bc1 || bc3, "Only DXT1 and DXT5 are supported for imported textures");
     unsigned levels = 1;
-    for (unsigned size = std::max(source.width, source.height); size > 1; size >>= 1) levels++;
-    if (levelLimit) levels = std::min(levels, levelLimit);
+    for (unsigned size = std::max(source.width, source.height); size > 1; size >>= 1)
+        levels++;
+    if (levelLimit)
+        levels = std::min(levels, levelLimit);
     auto levelBytes = [&](unsigned w, unsigned h) {
         return size_t((w + 3) / 4) * ((h + 3) / 4) * (bc1 ? 8 : 16);
     };
     Bytes out(128);
     std::memcpy(out.data(), "DDS ", 4);
     set32(out, 4, 124);
-    set32(out, 8, 0x000A1007);  // caps | height | width | pixel format | linear size | mip count
+    set32(out, 8, 0x000A1007); // caps | height | width | pixel format | linear size | mip count
     set32(out, 12, source.height);
     set32(out, 16, source.width);
     set32(out, 20, uint32_t(levelBytes(source.width, source.height)));
     set32(out, 24, 0);
     set32(out, 28, levels);
     set32(out, 76, 32);
-    set32(out, 80, 0x4);  // DDPF_FOURCC
+    set32(out, 80, 0x4); // DDPF_FOURCC
     std::memcpy(out.data() + 84, fourcc, 4);
-    set32(out, 108, 0x1000 | (levels > 1 ? 0x400008 : 0));  // texture, complex + mipmap
+    set32(out, 108, 0x1000 | (levels > 1 ? 0x400008 : 0)); // texture, complex + mipmap
     Image level = source;
     for (unsigned i = 0; i < levels; i++) {
         auto block = encodeLevel(level, false, bc1);
         out.insert(out.end(), block.begin(), block.end());
-        if (i + 1 < levels) level = downsample(level);
+        if (i + 1 < levels)
+            level = downsample(level);
     }
     return out;
 }
 
-inline std::vector<Texture> decodeAtlas(const Bytes &bank) { return decodeTextures(bank); }
+inline std::vector<Texture> decodeAtlas(const Bytes &bank) {
+    return decodeTextures(bank);
+}
 
 inline Bytes buildAtlas(const std::vector<Texture> &textures) {
     require(!textures.empty() && textures.size() < 65536, "Invalid texture count");
@@ -125,9 +142,11 @@ inline Bytes buildAtlas(const std::vector<Texture> &textures) {
         require(texture.dds.size() <= 16 * 1024 * 1024, "Texture exceeds 16 MiB");
     }
     // Keep the payload 32-byte aligned like the original authoring tooling.
-    while ((28 + textures.size() * 24 + names.size()) % 32) names.push_back(0);
+    while ((28 + textures.size() * 24 + names.size()) % 32)
+        names.push_back(0);
     uint64_t payloadSize = 0;
-    for (const auto &texture : textures) payloadSize += texture.dds.size();
+    for (const auto &texture : textures)
+        payloadSize += texture.dds.size();
     require(payloadSize < 0xffffffffULL, "Texture atlas exceeds 4 GiB");
     uint32_t payloadStart = uint32_t(28 + textures.size() * 24 + names.size());
     Bytes out;
@@ -151,7 +170,8 @@ inline Bytes buildAtlas(const std::vector<Texture> &textures) {
         offset += uint32_t(texture.dds.size());
     }
     out.insert(out.end(), names.begin(), names.end());
-    for (const auto &texture : textures) out.insert(out.end(), texture.dds.begin(), texture.dds.end());
+    for (const auto &texture : textures)
+        out.insert(out.end(), texture.dds.begin(), texture.dds.end());
     require(out.size() == payloadStart + payloadSize, "Atlas size mismatch");
     return out;
 }
@@ -166,7 +186,8 @@ inline Bytes withTexture(const Bytes &original, const Texture &texture) {
             entry = texture;
             replaced = true;
         }
-    if (!replaced) all.push_back(texture);
+    if (!replaced)
+        all.push_back(texture);
     return buildAtlas(all);
 }
 

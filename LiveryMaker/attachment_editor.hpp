@@ -765,13 +765,20 @@ public:
     void smokePackage(const fs::path &png){
         build(nullptr);
         require(!placement_&&gtk_notebook_get_n_pages(GTK_NOTEBOOK(notebook_))==3&&gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_))==0,"AttachmentEditor tabs or startup page are incorrect");
-        for(int page=0;page<3;page++){gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),page);while(gtk_events_pending())gtk_main_iteration();}
+        auto pump=[&]{for(int wait=0;wait<30;wait++){while(gtk_events_pending())gtk_main_iteration();g_usleep(1000);}};
+        for(int page=0;page<3;page++){gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),page);pump();}
         gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_),0);
-        while(gtk_events_pending())gtk_main_iteration();
+        pump();
         auto width=gtk_widget_get_allocated_width(dialog_),height=gtk_widget_get_allocated_height(dialog_);
         require(width>0&&height>0,"AttachmentEditor window has no layout");
         auto *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,width,height);
         auto *cr=cairo_create(surface);gtk_widget_draw(dialog_,cr);cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        const auto *data=cairo_image_surface_get_data(surface);
+        int stride=cairo_image_surface_get_stride(surface);
+        bool nonBlank=false;
+        for(int y=0;y<height&&!nonBlank;y++)for(int x=0;x<width*4;x++)if(data[size_t(y)*stride+x]!=0){nonBlank=true;break;}
+        require(nonBlank,"AttachmentEditor smoke render was blank");
         writeSurface(surface,png);
         auto *chooser=gtk_file_chooser_dialog_new("Package test",GTK_WINDOW(dialog_),GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,nullptr);
         gtk_widget_show_all(chooser);while(gtk_events_pending())gtk_main_iteration();gtk_widget_destroy(chooser);

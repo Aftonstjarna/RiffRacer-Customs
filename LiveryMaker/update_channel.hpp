@@ -13,8 +13,10 @@ namespace livery {
 namespace update {
 
 inline constexpr const char *repository = "Aftonstjarna/RiffRacer-Customs";
-inline constexpr const char *releasesApi = "https://api.github.com/repos/Aftonstjarna/RiffRacer-Customs/releases";
-inline constexpr const char *downloadBase = "https://github.com/Aftonstjarna/RiffRacer-Customs/releases/download";
+inline constexpr const char *releasesApi =
+    "https://api.github.com/repos/Aftonstjarna/RiffRacer-Customs/releases";
+inline constexpr const char *downloadBase =
+    "https://github.com/Aftonstjarna/RiffRacer-Customs/releases/download";
 inline constexpr unsigned long long maximumPackageBytes = 256ULL * 1024 * 1024;
 inline constexpr unsigned long long maximumMetadataBytes = 2ULL * 1024 * 1024;
 inline constexpr unsigned long long maximumChecksumBytes = 64ULL * 1024;
@@ -48,9 +50,11 @@ struct Release {
 };
 
 inline bool validVersion(const std::string &version) {
-    if (version.empty() || version == "." || version == "..") return false;
+    if (version.empty() || version == "." || version == "..")
+        return false;
     for (unsigned char c : version)
-        if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_')) return false;
+        if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_'))
+            return false;
     return true;
 }
 
@@ -77,26 +81,37 @@ inline std::string assetName(const std::string &version) {
 #endif
 }
 
-inline std::string sumsName() { return "SHA256SUMS"; }
+inline std::string sumsName() {
+    return "SHA256SUMS";
+}
 
 inline bool timestamp(const std::string &value) {
-    if (value.size() != 20) return false;
+    if (value.size() != 20)
+        return false;
     for (size_t i = 0; i < value.size(); i++) {
-        char separator = i == 4 || i == 7 ? '-' : i == 10 ? 'T' : i == 13 || i == 16 ? ':' : i == 19 ? 'Z' : 0;
-        if (separator ? value[i] != separator : !std::isdigit(static_cast<unsigned char>(value[i]))) return false;
+        char separator = i == 4 || i == 7     ? '-'
+                         : i == 10            ? 'T'
+                         : i == 13 || i == 16 ? ':'
+                         : i == 19            ? 'Z'
+                                              : 0;
+        if (separator ? value[i] != separator : !std::isdigit(static_cast<unsigned char>(value[i])))
+            return false;
     }
     return true;
 }
 
 inline bool hexDigest(const std::string &value) {
-    if (value.size() != 64) return false;
+    if (value.size() != 64)
+        return false;
     for (char c : value)
-        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+        if (!std::isxdigit(static_cast<unsigned char>(c)))
+            return false;
     return true;
 }
 
 inline std::string lowerHex(std::string value) {
-    for (char &c : value) c = char(std::tolower(static_cast<unsigned char>(c)));
+    for (char &c : value)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
     return value;
 }
 
@@ -109,13 +124,17 @@ inline bool newer(const Candidate &candidate, const Candidate &best) {
 inline Candidate candidate(const Json &release) {
     require(release.is_object(), "GitHub returned a release that is not an object");
     require(release.contains("tag_name") && release["tag_name"].is_string(), "Release has no tag");
-    require(release.contains("prerelease") && release["prerelease"].is_boolean(), "Release has no prerelease flag");
-    require(release.contains("draft") && release["draft"].is_boolean(), "Release has no draft flag");
-    require(release.contains("published_at") && release["published_at"].is_string(), "Release has no publication time");
+    require(release.contains("prerelease") && release["prerelease"].is_boolean(),
+            "Release has no prerelease flag");
+    require(release.contains("draft") && release["draft"].is_boolean(),
+            "Release has no draft flag");
+    require(release.contains("published_at") && release["published_at"].is_string(),
+            "Release has no publication time");
     Candidate result;
     result.tag = release["tag_name"].get<std::string>();
     result.published = release["published_at"].get<std::string>();
-    if (release.contains("body") && release["body"].is_string()) result.notes = release["body"].get<std::string>();
+    if (release.contains("body") && release["body"].is_string())
+        result.notes = release["body"].get<std::string>();
     require(timestamp(result.published), "Release publication time is malformed");
     result.draft = release["draft"].get<bool>();
     result.prerelease = release["prerelease"].get<bool>();
@@ -137,23 +156,30 @@ inline std::optional<Candidate> selectFromPage(const Json &page, Channel channel
     for (const auto &entry : page) {
         // Draft releases can have a null publication time and body. Skip them
         // before parsing so one incomplete draft does not reject the page.
-        if (!entry.is_object() || entry.value("draft", false)) continue;
-        if (!entry.contains("published_at") || !entry["published_at"].is_string()) continue;
+        if (!entry.is_object() || entry.value("draft", false))
+            continue;
+        if (!entry.contains("published_at") || !entry["published_at"].is_string())
+            continue;
         auto item = candidate(entry);
-        if (!item.prerelease || item.draft) continue;
-        if (!best || newer(item, *best)) best = item;
+        if (!item.prerelease || item.draft)
+            continue;
+        if (!best || newer(item, *best))
+            best = item;
     }
     return best;
 }
 
 inline void selectAsset(Release &release, const Json &metadata) {
     require(metadata.is_object(), "GitHub release metadata is invalid");
-    require(metadata.contains("assets") && metadata["assets"].is_array(), "Release has no asset list");
+    require(metadata.contains("assets") && metadata["assets"].is_array(),
+            "Release has no asset list");
     auto expected = assetName(release.version);
     const Json *match = nullptr;
     for (const auto &asset : metadata["assets"]) {
-        if (!asset.is_object() || !asset.contains("name") || !asset["name"].is_string()) continue;
-        if (asset["name"].get<std::string>() != expected) continue;
+        if (!asset.is_object() || !asset.contains("name") || !asset["name"].is_string())
+            continue;
+        if (asset["name"].get<std::string>() != expected)
+            continue;
         require(match == nullptr, "Release contains more than one matching package");
         match = &asset;
     }
@@ -162,13 +188,15 @@ inline void selectAsset(Release &release, const Json &metadata) {
     if (match->contains("size")) {
         require((*match)["size"].is_number_unsigned(), "Package size is invalid");
         release.size = (*match)["size"].get<unsigned long long>();
-        require(release.size > 0 && release.size <= maximumPackageBytes, "Package size is not supported");
+        require(release.size > 0 && release.size <= maximumPackageBytes,
+                "Package size is not supported");
         release.explicitSize = true;
     }
     if (match->contains("digest") && !(*match)["digest"].is_null()) {
         require((*match)["digest"].is_string(), "Package digest is invalid");
         auto digest = (*match)["digest"].get<std::string>();
-        require(digest.rfind("sha256:", 0) == 0 && hexDigest(digest.substr(7)), "Package digest is not SHA-256");
+        require(digest.rfind("sha256:", 0) == 0 && hexDigest(digest.substr(7)),
+                "Package digest is not SHA-256");
         release.sha256 = lowerHex(digest.substr(7));
     }
 }
@@ -196,7 +224,8 @@ inline std::string encodeComponent(const std::string &value) {
     require(!value.empty() && value != "." && value != "..", "Invalid release tag");
     std::string out;
     for (unsigned char c : value) {
-        if (std::isalnum(c) || c == '-' || c == '.' || c == '_' || c == '~') out += char(c);
+        if (std::isalnum(c) || c == '-' || c == '.' || c == '_' || c == '~')
+            out += char(c);
         else {
             out += '%';
             out += hex[c >> 4];
@@ -211,7 +240,9 @@ inline std::string releaseUrl(const std::string &tag, const std::string &asset) 
     return std::string(downloadBase) + "/" + encodeComponent(tag) + "/" + asset;
 }
 
-inline std::string sumsUrl(const std::string &tag) { return releaseUrl(tag, sumsName()); }
+inline std::string sumsUrl(const std::string &tag) {
+    return releaseUrl(tag, sumsName());
+}
 
 // Parse "SHA256SUMS" exactly. The selected filename must appear once with a
 // complete digest; duplicates or unrelated-looking lines cannot rescue a miss.
@@ -223,17 +254,25 @@ inline std::string checksumFor(const std::string &sums, const std::string &filen
         auto end = sums.find('\n', start);
         auto line = sums.substr(start, end == std::string::npos ? std::string::npos : end - start);
         start = end == std::string::npos ? sums.size() + 1 : end + 1;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.size() < 67) continue;
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.size() < 67)
+            continue;
         auto digest = line.substr(0, 64);
-        if (!hexDigest(digest)) continue;
+        if (!hexDigest(digest))
+            continue;
         // A checksum line must separate the digest from the filename.
-        if (line[64] != ' ' && line[64] != '\t') continue;
+        if (line[64] != ' ' && line[64] != '\t')
+            continue;
         size_t name = 64;
-        while (name < line.size() && (line[name] == ' ' || line[name] == '\t')) name++;
-        if (name < line.size() && line[name] == '*') name++;
-        if (line.substr(name) != filename) continue;
-        require(!found || lowerHex(*found) == lowerHex(digest), "Release checksums disagree for " + filename);
+        while (name < line.size() && (line[name] == ' ' || line[name] == '\t'))
+            name++;
+        if (name < line.size() && line[name] == '*')
+            name++;
+        if (line.substr(name) != filename)
+            continue;
+        require(!found || lowerHex(*found) == lowerHex(digest),
+                "Release checksums disagree for " + filename);
         require(!found, "Release checksums list " + filename + " more than once");
         found = digest;
     }
@@ -243,11 +282,14 @@ inline std::string checksumFor(const std::string &sums, const std::string &filen
 
 inline bool needsInstall(const Release &release, const std::string &installedVersion,
                          Channel requested, bool installedIsBeta) {
-    if ((requested == Channel::Beta) != installedIsBeta) return true;
+    if ((requested == Channel::Beta) != installedIsBeta)
+        return true;
     return release.version != installedVersion;
 }
 
-inline bool installedBeta(const std::string &version) { return prereleaseVersion(version); }
+inline bool installedBeta(const std::string &version) {
+    return prereleaseVersion(version);
+}
 
 } // namespace update
 } // namespace livery

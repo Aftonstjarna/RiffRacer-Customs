@@ -3,7 +3,8 @@
 #include <glib.h>
 namespace livery {
 inline std::string settingsPath() {
-    return (fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "settings.ini").u8string();
+    return (fs::u8path(g_get_user_config_dir()) / "reriff-livery-maker" / "settings.ini")
+        .u8string();
 }
 
 struct Settings {
@@ -14,7 +15,8 @@ struct Settings {
 
 inline Settings readSettings() {
     Settings result;
-    result.channel = update::installedBeta(CUSTOMS_VERSION) ? update::Channel::Beta : update::Channel::Stable;
+    result.channel =
+        update::installedBeta(CUSTOMS_VERSION) ? update::Channel::Beta : update::Channel::Stable;
     auto *file = g_key_file_new();
     if (g_key_file_load_from_file(file, settingsPath().c_str(), G_KEY_FILE_NONE, nullptr)) {
         auto *channel = g_key_file_get_string(file, "Update", "Channel", nullptr);
@@ -24,12 +26,16 @@ inline Settings readSettings() {
         }
         GError *error = nullptr;
         auto startup = g_key_file_get_boolean(file, "Update", "CheckAtStartup", &error);
-        if (error) g_error_free(error);
-        else result.checkAtStartup = startup != 0;
+        if (error)
+            g_error_free(error);
+        else
+            result.checkAtStartup = startup != 0;
         error = nullptr;
         auto last = g_key_file_get_int64(file, "Update", "LastCheck", &error);
-        if (error) g_error_free(error);
-        else result.lastCheck = last;
+        if (error)
+            g_error_free(error);
+        else
+            result.lastCheck = last;
     }
     g_key_file_unref(file);
     return result;
@@ -78,9 +84,10 @@ inline void rememberFolder(const std::string &folder) {
     bool ok = g_mkdir_with_parents(fs::u8path(file).parent_path().u8string().c_str(), 0700) == 0 &&
               g_file_set_contents(file.c_str(), data, length, &error);
     std::string message = error ? error->message : "Cannot create editor settings directory";
-    if (error) g_error_free(error);
+    if (error)
+        g_error_free(error);
     g_free(data);
     g_key_file_unref(settings);
     require(ok, message);
 }
-}
+} // namespace livery

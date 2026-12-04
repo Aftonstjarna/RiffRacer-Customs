@@ -7,8 +7,10 @@ int main() {
         GError *error = nullptr;
         gchar *directory = g_dir_make_tmp("customs-settings-XXXXXX", &error);
         if (!directory) {
-            std::string message = error ? error->message : "Cannot create temporary settings folder";
-            if (error) g_error_free(error);
+            std::string message =
+                error ? error->message : "Cannot create temporary settings folder";
+            if (error)
+                g_error_free(error);
             throw std::runtime_error(message);
         }
         g_setenv("XDG_CONFIG_HOME", directory, true);
@@ -17,11 +19,14 @@ int main() {
 #endif
         auto file = fs::u8path(settingsPath());
         fs::create_directories(file.parent_path());
-        const char *initial = "[Update]\nChannel=beta\nCheckAtStartup=false\nLastCheck=123\n\n[Editor]\nGameFolder=/old\n";
-        require(g_file_set_contents(file.u8string().c_str(), initial, -1, nullptr) != 0, "Cannot write test settings");
+        const char *initial = "[Update]\nChannel=beta\nCheckAtStartup=false\nLastCheck=123\n\n["
+                              "Editor]\nGameFolder=/old\n";
+        require(g_file_set_contents(file.u8string().c_str(), initial, -1, nullptr) != 0,
+                "Cannot write test settings");
 
         auto before = readSettings();
-        require(before.channel == Channel::Beta && !before.checkAtStartup && before.lastCheck == 123,
+        require(before.channel == Channel::Beta && !before.checkAtStartup &&
+                    before.lastCheck == 123,
                 "Cannot read update settings");
         rememberFolder("/new");
         auto after = readSettings();

@@ -5,7 +5,13 @@
 using namespace livery;
 using namespace livery::textures;
 
-#define CHECK(condition) do {if (!(condition)) {std::cerr << "FAIL " << __LINE__ << ": " #condition "\n"; return 1;}} while (0)
+#define CHECK(condition)                                                                           \
+    do {                                                                                           \
+        if (!(condition)) {                                                                        \
+            std::cerr << "FAIL " << __LINE__ << ": " #condition "\n";                              \
+            return 1;                                                                              \
+        }                                                                                          \
+    } while (0)
 
 static Image gradient(unsigned width, unsigned height, bool alpha) {
     Image image{width, height, Bytes(size_t(width) * height * 4)};
@@ -42,7 +48,8 @@ int main() {
     CHECK(decoded.width == 64 && decoded.height == 64);
     long long error = 0, alphaError = 0;
     for (size_t i = 0; i < source.pixels.size(); i += 4) {
-        for (int c = 0; c < 3; c++) error += std::abs(int(decoded.pixels[i + c]) - int(source.pixels[i + c]));
+        for (int c = 0; c < 3; c++)
+            error += std::abs(int(decoded.pixels[i + c]) - int(source.pixels[i + c]));
         alphaError += std::abs(int(decoded.pixels[i + 3]) - int(source.pixels[i + 3]));
     }
     CHECK(error / (64 * 64 * 3) < 14);
@@ -54,7 +61,8 @@ int main() {
     auto flat = decodeDDS(encodedDxt1);
     long long flatError = 0;
     for (size_t i = 0; i < opaque.pixels.size(); i += 4)
-        for (int c = 0; c < 3; c++) flatError += std::abs(int(flat.pixels[i + c]) - int(opaque.pixels[i + c]));
+        for (int c = 0; c < 3; c++)
+            flatError += std::abs(int(flat.pixels[i + c]) - int(opaque.pixels[i + c]));
     CHECK(flatError / (32 * 32 * 3) < 16);
 
     // Non-power-of-two source images resize to the requested native size.
@@ -63,9 +71,14 @@ int main() {
     auto blocky = resize(gradient(64, 64, false), 16, 16);
     CHECK(blocky.width == 16 && blocky.height == 16);
     bool rejected = false;
-    try { (void)resize(Image{4, 4, Bytes(3)}, 2, 2); } catch (const std::exception &) { rejected = true; }
+    try {
+        (void)resize(Image{4, 4, Bytes(3)}, 2, 2);
+    } catch (const std::exception &) {
+        rejected = true;
+    }
     CHECK(rejected);
-    CHECK(powerOfTwo(2048, 64, 1024) == 1024 && powerOfTwo(512, 64, 1024) == 512 && powerOfTwo(100, 64, 1024) == 64);
+    CHECK(powerOfTwo(2048, 64, 1024) == 1024 && powerOfTwo(512, 64, 1024) == 512 &&
+          powerOfTwo(100, 64, 1024) == 64);
 
     // A TABT atlas round-trips names, dimensions, flags and texture payloads.
     auto atlas = buildAtlas({encodedDxt5, encodedDxt1});
@@ -82,7 +95,8 @@ int main() {
     CHECK(decodeTextures(appended).size() == 3);
 
     // PNG memory decoding accepts what the editor writes.
-    auto pngPath = fs::temp_directory_path() / ("customs-texture-test-" + std::to_string(processId()) + ".png");
+    auto pngPath = fs::temp_directory_path() /
+                   ("customs-texture-test-" + std::to_string(processId()) + ".png");
     savePNG(pngPath, source);
     auto png = read(pngPath.u8string());
     fs::remove(pngPath);
