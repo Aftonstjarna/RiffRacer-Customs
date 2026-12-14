@@ -20,7 +20,6 @@ SKIP_DIRS = {
 }
 
 ALLOWED_MARKDOWN_FILES = {
-    "AGENTS.md",
     "README.md",
     "RELEASE-NOTES.md",
     "LiveryMaker/README.md",

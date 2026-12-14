@@ -68,7 +68,6 @@ class CustomsRepoRulesTests(unittest.TestCase):
         self.assertTrue(rules.check_release_notes_summary(self.root))
 
     def test_personal_paths_stray_markdown_and_links(self) -> None:
-        _write(self.root, "AGENTS.md", "# Customs\n")
         _write(self.root, "README.md", "[License](LICENSE)\n")
         _write(self.root, "LICENSE", "MIT\n")
         _write(self.root, "LiveryMaker/main.cpp", "int main(){return 0;}\n")
@@ -79,7 +78,10 @@ class CustomsRepoRulesTests(unittest.TestCase):
         _write(self.root, "LiveryMaker/leak.cpp", '// ' + '/' + 'home/alice/mods\n')
         self.assertTrue(rules.check_no_personal_paths(self.root))
         _write(self.root, "HANDOFF.md", "# Stray\n")
-        self.assertTrue(rules.check_no_stray_markdown(self.root))
+        _write(self.root, "AGENTS.md", "# Customs\n")
+        errs = rules.check_no_stray_markdown(self.root)
+        self.assertTrue(any("HANDOFF.md" in e for e in errs))
+        self.assertTrue(any("AGENTS.md" in e for e in errs))
         _write(self.root, "README.md", "[Missing](MISSING.md)\n")
         self.assertTrue(rules.check_markdown_links(self.root))
 
